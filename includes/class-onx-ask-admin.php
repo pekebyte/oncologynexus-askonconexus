@@ -302,7 +302,7 @@ class OncologyNexus_Ask_Admin {
 
 			<div class="onx-ask-card">
 				<h2><span class="dashicons dashicons-chart-line"></span> <?php esc_html_e( 'Trending on X — Grok', 'onx-ask' ); ?></h2>
-				<p class="onx-ask-muted"><?php esc_html_e( 'Fills the trends section inside Ask OncoIntelligence with oncology discussions found on X over the last 72 hours. Refreshes hourly using WP-Cron. X sources and related site content are shown separately. xAI search and token charges apply.', 'onx-ask' ); ?></p>
+				<p class="onx-ask-muted"><?php esc_html_e( 'Fills the trends section inside Ask OncoIntelligence with oncology discussions found on X over the last 72 hours. Refreshes every hour by default using WP-Cron; change the interval below. X sources and related site content are shown separately. xAI search and token charges apply.', 'onx-ask' ); ?></p>
 				<div class="onx-ask-grid">
 					<div class="onx-ask-field">
 						<label class="onx-ask-switch">
@@ -315,16 +315,36 @@ class OncologyNexus_Ask_Admin {
 						<label for="onx-grok-model"><?php esc_html_e( 'Grok model with X Search support', 'onx-ask' ); ?></label>
 						<input type="text" id="onx-grok-model" name="<?php echo esc_attr( $this->field_name( 'grok_trends_model' ) ); ?>" value="<?php echo esc_attr( (string) $this->settings->get( 'grok_trends_model' ) ); ?>" class="regular-text" required>
 					</div>
+					<?php $this->render_number( 'trends_refresh_minutes', __( 'Refresh interval (minutes)', 'onx-ask' ), 15, 1440, __( 'Default: 60 minutes (1 hour). Range: 15 minutes to 24 hours. Save settings to apply the new schedule. More frequent refreshes increase xAI usage.', 'onx-ask' ) ); ?>
 				</div>
 				<?php $this->render_key_field( 'grok', 'Grok / xAI API key (trends only)' ); ?>
 				<p class="description"><?php esc_html_e( 'Independent of the chat and embedding providers. You can also define ONX_ASK_GROK_API_KEY in wp-config.php. Save settings before refreshing.', 'onx-ask' ); ?></p>
 				<div class="onx-ask-actions">
+					<button type="button" class="button" data-onx-action="grok-key-test"><?php esc_html_e( 'Test saved Grok key', 'onx-ask' ); ?></button>
 					<button type="button" class="button" data-onx-action="trends"><?php esc_html_e( 'Refresh trends', 'onx-ask' ); ?></button>
-					<span class="onx-ask-inline-result" data-onx-result></span>
+					<span class="onx-ask-inline-result" data-onx-result role="status" aria-live="polite"></span>
 				</div>
+				<?php $key_details = $this->settings->grok_key_details(); ?>
+				<p class="description" data-onx-grok-key-details><?php echo esc_html( sprintf(
+					/* translators: 1: configuration source, 2: character count, 3: last four characters, 4: short hash. */
+					__( 'Active key source: %1$s. Length: %2$d. Ending: %3$s. Fingerprint: %4$s.', 'onx-ask' ),
+					$key_details['source'], $key_details['length'], $key_details['last_four'], $key_details['fingerprint']
+				) ); ?></p>
 				<?php if ( get_option( 'onx_ask_trends_error', '' ) ) : ?>
-					<p class="description"><?php echo esc_html( (string) get_option( 'onx_ask_trends_error' ) ); ?></p>
+					<p class="description" data-onx-trends-error><?php esc_html_e( 'Last trends refresh error: ', 'onx-ask' ); ?><?php echo esc_html( (string) get_option( 'onx_ask_trends_error' ) ); ?></p>
 				<?php endif; ?>
+			</div>
+
+			<div class="onx-ask-card">
+				<h2><span class="dashicons dashicons-megaphone"></span> <?php esc_html_e( 'Chat advertising — AdSense', 'onx-ask' ); ?></h2>
+				<div class="onx-ask-field">
+					<label for="onx-ad-code"><?php esc_html_e( 'Advertising code', 'onx-ask' ); ?></label>
+					<textarea id="onx-ad-code" name="<?php echo esc_attr( $this->field_name( 'ad_code' ) ); ?>" rows="9" class="large-text code" spellcheck="false" <?php disabled( ! current_user_can( 'unfiltered_html' ) ); ?>><?php echo esc_textarea( (string) $this->settings->get( 'ad_code', '' ) ); ?></textarea>
+					<p class="description"><?php esc_html_e( 'Paste the same complete AdSense ad-unit snippet used elsewhere on the site, including the <ins> tag and initialization script. A responsive display unit fits the chat width. One advertisement appears below the first completed response in each conversation, never on the welcome screen or while generating a response. Leave this empty to disable it.', 'onx-ask' ); ?></p>
+					<?php if ( ! current_user_can( 'unfiltered_html' ) ) : ?>
+						<p class="description"><?php esc_html_e( 'Editing advertising scripts requires the unfiltered_html permission.', 'onx-ask' ); ?></p>
+					<?php endif; ?>
+				</div>
 			</div>
 
 			<div class="onx-ask-card">
@@ -487,6 +507,7 @@ class OncologyNexus_Ask_Admin {
 			>
 			<?php if ( $constant ) : ?>
 				<p class="description"><?php echo esc_html( sprintf( /* translators: %s: constant name. */ __( 'Defined in wp-config.php as %s.', 'onx-ask' ), 'ONX_ASK_' . strtoupper( $provider ) . '_API_KEY' ) ); ?></p>
+				<?php if ( 'grok' === $provider ) : ?><p class="description"><?php esc_html_e( 'This constant overrides any Grok key saved in the dashboard. Change the key in wp-config.php, or remove the constant to use the dashboard key.', 'onx-ask' ); ?></p><?php endif; ?>
 			<?php elseif ( $existing ) : ?>
 				<p class="description"><?php echo esc_html( sprintf( /* translators: %s: last four characters. */ __( 'A key ending in %s is saved. Leave blank to keep it.', 'onx-ask' ), substr( $existing, -4 ) ) ); ?></p>
 			<?php endif; ?>

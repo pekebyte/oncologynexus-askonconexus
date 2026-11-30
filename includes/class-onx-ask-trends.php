@@ -7,12 +7,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 class OncologyNexus_Ask_Trends {
 	const HOOK = 'onx_ask_refresh_trends';
 	const LOCK = 'onx_ask_trends_lock';
+	const SCHEDULE = 'onx_ask_trends_interval';
 	private $settings;
 	private $retriever;
 
 	public function __construct( OncologyNexus_Ask_Settings $settings, OncologyNexus_Ask_Retriever $retriever ) {
 		$this->settings = $settings;
 		$this->retriever = $retriever;
+		add_filter( 'cron_schedules', array( $this, 'cron_schedules' ) );
 		add_action( 'init', array( $this, 'ensure_schedule' ) );
 		add_action( self::HOOK, array( $this, 'refresh' ) );
 		add_action( 'update_option_' . ONX_ASK_OPTION, array( $this, 'settings_changed' ) );
@@ -28,9 +30,59 @@ class OncologyNexus_Ask_Trends {
 		return $this->settings->is_enabled() && $this->settings->get( 'trends_enabled', true ) && $this->settings->has_key( 'grok' );
 	}
 
+	/** Checks the effective saved credential without generation or X Search. */
+	public function test_key() {
+		$key = $this->settings->api_key( 'grok' );
+		$result = array( 'ok' => false, 'authenticated' => false, 'key' => $this->settings->grok_key_details() );
+		if ( '' === $key ) {
+			$result['message'] = __( 'No Grok key is saved. Save the API key before testing.', 'onx-ask' );
+			return $result;
+		}
+		if ( preg_match( '/[^\x21-\x7E]/', $key ) ) {
+			$result['message'] = __( 'The active Grok key contains internal whitespace or non-ASCII characters. Recopy the complete API token at the source shown below.', 'onx-ask' );
+			return $result;
+		}
+		$response = OncologyNexus_Ask_HTTP::get_json( 'https://api.x.ai/v1/api-key', array( 'Authorization' => 'Bearer ' . $key ), 20, 0 );
+		if ( is_wp_error( $response ) ) {
+			$result['message'] = __( 'xAI key test failed: ', 'onx-ask' ) . $this->redact_error( $response );
+			return $result;
+		}
+		if ( empty( $response['api_key_id'] ) ) {
+			$result['message'] = __( 'xAI returned an unexpected key-information response. Authentication could not be confirmed.', 'onx-ask' );
+			return $result;
+		}
+		$result['authenticated'] = true;
+		if ( ! empty( $response['api_key_disabled'] ) || ! empty( $response['api_key_blocked'] ) || ! empty( $response['team_blocked'] ) ) {
+			$result['message'] = __( 'xAI recognizes this key, but reports that the key or its team is disabled or blocked. Check the key and team status in the xAI console.', 'onx-ask' );
+			return $result;
+		}
+		$result['ok'] = true;
+		$result['message'] = __( 'xAI accepts the saved Grok key. This checks authentication only; model, X Search permissions and quota are checked when refreshing trends.', 'onx-ask' );
+		return $result;
+	}
+
+	private function redact_error( $error ) {
+		$detail = wp_strip_all_tags( $error->get_error_message() );
+		$detail = str_replace( $this->settings->api_key( 'grok' ), '[redacted]', $detail );
+		$detail = preg_replace( '/(?:Bearer\s+\S+|(?:xai-|sk-)[A-Za-z0-9_-]+)/i', '[redacted]', $detail );
+		return mb_substr( $detail, 0, 500 );
+	}
+
 	private function cache_key() {
 		// Changing the key/model invalidates the feed without exposing credentials.
 		return 'onx_ask_trends_' . md5( 'v1|' . $this->settings->api_key( 'grok' ) . '|' . $this->settings->get( 'grok_trends_model' ) );
+	}
+
+	public function refresh_interval() {
+		return max( 15, min( 1440, (int) $this->settings->get( 'trends_refresh_minutes', 60 ) ) ) * MINUTE_IN_SECONDS;
+	}
+
+	public function cron_schedules( $schedules ) {
+		$schedules[ self::SCHEDULE ] = array(
+			'interval' => $this->refresh_interval(),
+			'display' => __( 'Ask OncoNexus trends refresh', 'onx-ask' ),
+		);
+		return $schedules;
 	}
 
 	public function ensure_schedule() {
@@ -38,9 +90,14 @@ class OncologyNexus_Ask_Trends {
 			wp_clear_scheduled_hook( self::HOOK );
 			return;
 		}
-		if ( ! wp_next_scheduled( self::HOOK ) ) {
-			wp_schedule_event( time(), 'hourly', self::HOOK );
-		}
+		$event = wp_get_scheduled_event( self::HOOK );
+		$interval = $this->refresh_interval();
+		if ( $event && self::SCHEDULE === $event->schedule && $interval === (int) ( $event->interval ?? 0 ) ) { return; }
+		// Migrate old hourly events and replace events carrying the previous interval.
+		wp_clear_scheduled_hook( self::HOOK );
+		$cached = get_transient( $this->cache_key() );
+		$last_refresh = is_array( $cached ) ? (int) ( $cached['generated_timestamp'] ?? 0 ) : 0;
+		wp_schedule_event( max( time(), $last_refresh + $interval ), self::SCHEDULE, self::HOOK );
 	}
 
 	/** A public read never performs a paid provider request. */
@@ -51,10 +108,15 @@ class OncologyNexus_Ask_Trends {
 		}
 		$cached = get_transient( $this->cache_key() );
 		if ( ! is_array( $cached ) ) {
-			$empty['status'] = get_transient( $this->cache_key() . '_retry' ) ? 'unavailable' : 'refreshing';
+			// A missing cache is not proof that cron is running. In particular,
+			// failed key checks used to look like an endless refresh after 5 minutes.
+			$running = (int) get_option( self::LOCK, 0 ) > time();
+			$failed = get_transient( $this->cache_key() . '_retry' ) || get_transient( $this->cache_key() . '_failed' );
+			$empty['status'] = $running ? 'refreshing' : 'unavailable';
+			$empty['reason'] = $running ? 'refreshing' : ( $failed ? 'refresh_failed' : 'awaiting_refresh' );
 			return $empty;
 		}
-		$cached['stale'] = time() - $cached['generated_timestamp'] >= HOUR_IN_SECONDS;
+		$cached['stale'] = time() - $cached['generated_timestamp'] >= $this->refresh_interval();
 		unset( $cached['generated_timestamp'] );
 		// Revalidate visibility even for an already cached related link.
 		foreach ( $cached['items'] as &$item ) {
@@ -66,10 +128,24 @@ class OncologyNexus_Ask_Trends {
 		return $cached;
 	}
 
-	/** Runs via cron (or the authenticated admin refresh action). */
-	public function refresh() {
-		if ( ! $this->is_configured() || get_transient( $this->cache_key() . '_retry' ) ) {
-			return new WP_Error( 'onx_trends_unavailable', __( 'Save a Grok key and enable trends, or retry after five minutes.', 'onx-ask' ) );
+	/** Cron respects the cooldown; authenticated manual retries may bypass it. */
+	public function refresh( $manual = false ) {
+		if ( ! $this->settings->is_enabled() ) {
+			return new WP_Error( 'onx_trends_assistant_disabled', __( 'The assistant is disabled. Check “Enable the assistant” and save settings before refreshing trends.', 'onx-ask' ) );
+		}
+		if ( ! $this->settings->get( 'trends_enabled', true ) ) {
+			return new WP_Error( 'onx_trends_disabled', __( 'Grok trends are disabled. Check “Enable Grok trends” and save settings.', 'onx-ask' ) );
+		}
+		if ( ! $this->settings->has_key( 'grok' ) ) {
+			return new WP_Error( 'onx_trends_missing_key', __( 'No Grok API key is saved. Enter the key in “Grok / xAI API key” and click Save Changes first.', 'onx-ask' ) );
+		}
+		if ( preg_match( '/[^\x21-\x7E]/', $this->settings->api_key( 'grok' ) ) ) {
+			return new WP_Error( 'onx_trends_key_format', __( 'The active Grok key contains internal whitespace or non-ASCII characters. Use Test saved Grok key to identify its source, then replace the malformed value.', 'onx-ask' ) );
+		}
+		$retry = get_transient( $this->cache_key() . '_retry' );
+		if ( $retry && ! $manual ) {
+			$message = is_array( $retry ) && isset( $retry['message'] ) ? $retry['message'] : __( 'The previous automatic refresh failed.', 'onx-ask' );
+			return new WP_Error( 'onx_trends_cooldown', $message . ' ' . __( 'Automatic retries are paused for up to five minutes. Use Refresh trends to retry now.', 'onx-ask' ) );
 		}
 		// add_option is atomic; simultaneous requests cannot start duplicate jobs.
 		$expires = (int) get_option( self::LOCK, 0 );
@@ -82,7 +158,8 @@ class OncologyNexus_Ask_Trends {
 		try {
 			$result = $this->discover();
 			if ( is_wp_error( $result ) ) {
-				set_transient( $this->cache_key() . '_retry', true, 5 * MINUTE_IN_SECONDS );
+				set_transient( $this->cache_key() . '_retry', array( 'message' => $result->get_error_message() ), 5 * MINUTE_IN_SECONDS );
+				set_transient( $this->cache_key() . '_failed', true, DAY_IN_SECONDS );
 				// Never return upstream errors (or credentials) in the public feed.
 				update_option( 'onx_ask_trends_error', $result->get_error_message(), false );
 				return $result;
@@ -98,7 +175,9 @@ class OncologyNexus_Ask_Trends {
 				'generated_timestamp' => time(),
 				'status' => 'ready',
 			);
-			set_transient( $this->cache_key(), $feed, DAY_IN_SECONDS );
+			set_transient( $this->cache_key(), $feed, max( DAY_IN_SECONDS, 2 * $this->refresh_interval() ) );
+			delete_transient( $this->cache_key() . '_retry' );
+			delete_transient( $this->cache_key() . '_failed' );
 			delete_option( 'onx_ask_trends_error' );
 			return $this->feed();
 		} finally {
@@ -149,7 +228,14 @@ class OncologyNexus_Ask_Trends {
 			0
 		);
 		if ( is_wp_error( $response ) ) {
-			return new WP_Error( 'onx_trends_provider', __( 'Grok trends could not refresh. Check the saved key, model, X Search access and xAI quota.', 'onx-ask' ) );
+			// Provider errors are shown only to administrators. Redact credentials
+			// even if an upstream service happens to echo them in its error text.
+			$detail = $this->redact_error( $response );
+			return new WP_Error( 'onx_trends_provider', sprintf(
+				/* translators: %s: redacted provider error detail. */
+				__( 'Grok refresh failed: %s Check the saved key, selected model, X Search access and xAI quota.', 'onx-ask' ),
+				mb_substr( $detail, 0, 500 )
+			) );
 		}
 		return $this->parse_response( $response );
 	}

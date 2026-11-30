@@ -10,6 +10,7 @@ $transients = array();
 $posts = array();
 $scheduled = false;
 function add_action( ...$args ) {}
+function add_filter( ...$args ) {}
 function get_option( $key, $default = false ) { return $GLOBALS['options'][ $key ] ?? $default; }
 function add_option( $key, $value, ...$args ) {
 	if ( array_key_exists( $key, $GLOBALS['options'] ) ) { return false; }
@@ -19,24 +20,36 @@ function add_option( $key, $value, ...$args ) {
 function update_option( $key, $value, ...$args ) { $GLOBALS['options'][ $key ] = $value; }
 function delete_option( $key ) { unset( $GLOBALS['options'][ $key ] ); }
 function get_transient( $key ) { return $GLOBALS['transients'][ $key ] ?? false; }
+function delete_transient( $key ) { unset( $GLOBALS['transients'][ $key ] ); }
 function set_transient( $key, $value, $ttl ) { $GLOBALS['transients'][ $key ] = $value; }
-function wp_next_scheduled( $hook ) { return $GLOBALS['scheduled']; }
-function wp_schedule_event( $time, $interval, $hook ) { $GLOBALS['scheduled'] = $time; }
+function wp_get_scheduled_event( $hook ) { return $GLOBALS['scheduled']; }
+function wp_schedule_event( $time, $interval, $hook ) {
+	$GLOBALS['scheduled'] = (object) array( 'timestamp' => $time, 'schedule' => $interval, 'interval' => $GLOBALS['trends']->refresh_interval() );
+}
 function wp_clear_scheduled_hook( $hook ) { $GLOBALS['scheduled'] = false; }
 function sanitize_text_field( $text ) { return trim( strip_tags( $text ) ); }
+function wp_strip_all_tags( $text ) { return strip_tags( $text ); }
 function get_post( $id ) { return $GLOBALS['posts'][ $id ] ?? null; }
 function __( $text, $domain ) { return $text; }
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
 class WP_Error {
 	private $message;
-	public function __construct( $code, $message = '' ) { $this->message = $message; }
+	private $code;
+	public function __construct( $code, $message = '' ) { $this->code = $code; $this->message = $message; }
 	public function get_error_message() { return $this->message; }
+	public function get_error_code() { return $this->code; }
 }
 class OncologyNexus_Ask_Settings {
 	public $enabled = true;
+	public $trends_enabled = true;
 	public $key = 'test-secret';
+	public $minutes = null;
 	public function is_enabled() { return $this->enabled; }
-	public function get( $key, $default = null ) { return 'grok_trends_model' === $key ? 'test-model' : $default; }
+	public function get( $key, $default = null ) {
+		if ( 'trends_enabled' === $key ) { return $this->trends_enabled; }
+		if ( 'trends_refresh_minutes' === $key && null !== $this->minutes ) { return $this->minutes; }
+		return 'grok_trends_model' === $key ? 'test-model' : $default;
+	}
 	public function has_key( $provider ) { return '' !== $this->key; }
 	public function api_key( $provider ) { return $this->key; }
 	public function post_types() { return array( 'post' ); }
@@ -86,6 +99,17 @@ $retriever = new OncologyNexus_Ask_Retriever();
 $trends = new OncologyNexus_Ask_Trends( $settings, $retriever );
 $provider = provider_response( array( $topic ), array( $url1, $url2 ) );
 
+$settings->enabled = false;
+check( 'onx_trends_assistant_disabled' === $trends->refresh()->get_error_code(), 'Assistant-disabled errors identify the actual setting.' );
+$settings->enabled = true;
+$settings->trends_enabled = false;
+check( 'onx_trends_disabled' === $trends->refresh()->get_error_code(), 'Trends-disabled errors identify the actual setting.' );
+$settings->trends_enabled = true;
+$settings->key = '';
+check( 'onx_trends_missing_key' === $trends->refresh()->get_error_code(), 'Missing saved keys have a distinct error.' );
+$settings->key = 'test-secret';
+check( 0 === OncologyNexus_Ask_HTTP::$calls, 'Configuration failures do not call the provider.' );
+
 check( count( $trends->parse_response( $provider ) ) === 1, 'Two recent independently cited X posts support a topic.' );
 $uncited = provider_response( array( $topic ), array( $url1 ) );
 check( is_wp_error( $trends->parse_response( $uncited ) ), 'Generated URLs absent from provider citations are rejected.' );
@@ -105,9 +129,30 @@ $incomplete = $provider;
 $incomplete['status'] = 'incomplete';
 check( is_wp_error( $trends->parse_response( $incomplete ) ), 'Incomplete output cannot replace a cached feed.' );
 
+check( HOUR_IN_SECONDS === $trends->refresh_interval(), 'Sites without an interval setting default to one hour.' );
+$schedules = $trends->cron_schedules( array( 'another_plugin' => array( 'interval' => 300 ) ) );
+check( isset( $schedules['another_plugin'] ) && HOUR_IN_SECONDS === $schedules[ OncologyNexus_Ask_Trends::SCHEDULE ]['interval'], 'The custom schedule preserves other plugins and defaults to one hour.' );
+$scheduled = (object) array( 'schedule' => 'hourly', 'interval' => 3600, 'timestamp' => time() + 3600 );
 $trends->ensure_schedule();
-check( false !== $scheduled, 'Configured trends schedule background refresh.' );
-check( 'refreshing' === $trends->feed()['status'] && 0 === OncologyNexus_Ask_HTTP::$calls, 'A public read never makes a paid provider request.' );
+check( OncologyNexus_Ask_Trends::SCHEDULE === $scheduled->schedule && 3600 === $scheduled->interval, 'Legacy hourly events migrate to the configurable schedule.' );
+$existing = $scheduled;
+$trends->ensure_schedule();
+check( $existing === $scheduled, 'An unchanged interval does not recreate the scheduled event.' );
+$settings->minutes = 90;
+$trends->ensure_schedule();
+check( 5400 === $scheduled->interval, 'Changing the interval replaces the old recurring event.' );
+$settings->minutes = 0;
+check( 900 === $trends->refresh_interval(), 'Invalid low intervals are clamped to fifteen minutes.' );
+$settings->minutes = 99999;
+check( DAY_IN_SECONDS === $trends->refresh_interval(), 'Invalid high intervals are clamped to twenty-four hours.' );
+$settings->minutes = null;
+check( 'unavailable' === $trends->feed()['status'] && 'awaiting_refresh' === $trends->feed()['reason'] && 0 === OncologyNexus_Ask_HTTP::$calls, 'An empty cache without a running worker is pending, not an endless refresh; public reads never call Grok.' );
+add_option( OncologyNexus_Ask_Trends::LOCK, time() + MINUTE_IN_SECONDS );
+check( 'refreshing' === $trends->feed()['status'], 'A live worker lock reports refreshing.' );
+delete_option( OncologyNexus_Ask_Trends::LOCK );
+add_option( OncologyNexus_Ask_Trends::LOCK, time() - MINUTE_IN_SECONDS );
+check( 'unavailable' === $trends->feed()['status'], 'An expired worker lock does not report refreshing.' );
+delete_option( OncologyNexus_Ask_Trends::LOCK );
 
 foreach ( array( 1, 2, 3, 4 ) as $id ) {
 	$posts[ $id ] = (object) array( 'post_status' => 4 === $id ? 'draft' : 'publish', 'post_type' => 'post', 'post_password' => '' );
@@ -116,6 +161,16 @@ foreach ( array( 1, 2, 3, 4 ) as $id ) {
 OncologyNexus_Ask_HTTP::$response = $provider;
 $result = $trends->refresh();
 check( ! is_wp_error( $result ) && count( $result['items'] ) === 1, 'Successful refresh stores a public feed.' );
+foreach ( $transients as &$cached ) {
+	if ( is_array( $cached ) && isset( $cached['generated_timestamp'] ) ) { $cached['generated_timestamp'] = time() - 70 * MINUTE_IN_SECONDS; }
+}
+unset( $cached );
+$settings->minutes = 90;
+check( false === $trends->feed()['stale'], 'Seventy-minute-old data remains fresh with a ninety-minute interval.' );
+$trends->settings_changed();
+check( abs( $scheduled->timestamp - ( time() + 20 * MINUTE_IN_SECONDS ) ) <= 1, 'Saving an interval schedules from the last refresh instead of starting a paid refresh immediately.' );
+$settings->minutes = null;
+check( true === $trends->feed()['stale'], 'The same cached data is stale at the default sixty-minute interval.' );
 check( array_column( $result['items'][0]['related_content'], 'post_id' ) === array( 1 ), 'Only specific, public, nonexcluded site matches are linked.' );
 check( OncologyNexus_Ask_HTTP::$body['tools'][0]['type'] === 'x_search', 'Grok is called with actual X Search enabled.' );
 check( OncologyNexus_Ask_HTTP::$body['tools'][0]['to_date'] === gmdate( 'Y-m-d', time() + DAY_IN_SECONDS ), 'Exclusive date end includes today.' );
@@ -132,18 +187,35 @@ foreach ( array( array( 'oncology', 'cancer' ), array( '2026' ) ) as $terms ) {
 	check( array() === $trends->refresh()['items'][0]['related_content'], 'Generic terms and shared years never create site references.' );
 }
 
-OncologyNexus_Ask_HTTP::$response = new WP_Error( 'upstream', 'Sensitive upstream error' );
+OncologyNexus_Ask_HTTP::$response = new WP_Error( 'upstream', 'HTTP 401: invalid credentials test-secret Bearer other-secret xai-another-secret' );
 check( is_wp_error( $trends->refresh() ), 'Provider failure is returned as a safe error.' );
 check( 'ready' === $trends->feed()['status'], 'Provider failures retain the previous feed.' );
 $calls = OncologyNexus_Ask_HTTP::$calls;
 $trends->refresh();
 check( $calls === OncologyNexus_Ask_HTTP::$calls, 'A failed refresh enforces a retry cooldown.' );
-check( strpos( get_option( 'onx_ask_trends_error' ), 'Sensitive' ) === false, 'Raw upstream error details are never saved for display.' );
+check( 'onx_trends_cooldown' === $trends->refresh()->get_error_code(), 'Cooldown is distinct from a missing key or disabled feature.' );
+$error = get_option( 'onx_ask_trends_error' );
+check( strpos( $error, 'HTTP 401' ) !== false && strpos( $error, 'test-secret' ) === false && strpos( $error, 'other-secret' ) === false && strpos( $error, 'xai-another-secret' ) === false, 'Admin diagnostics retain the provider cause while redacting all credentials.' );
+OncologyNexus_Ask_HTTP::$response = $provider;
+check( ! is_wp_error( $trends->refresh( true ) ) && $calls + 1 === OncologyNexus_Ask_HTTP::$calls, 'An explicit manual retry bypasses the automatic cooldown.' );
+check( false === get_option( 'onx_ask_trends_error' ), 'A successful manual retry clears the previous error.' );
+$calls = OncologyNexus_Ask_HTTP::$calls;
+check( ! is_wp_error( $trends->refresh() ) && $calls + 1 === OncologyNexus_Ask_HTTP::$calls, 'Successful manual retries also clear the automatic retry cooldown.' );
+$calls = OncologyNexus_Ask_HTTP::$calls;
 
 $settings->key = 'different-key';
-check( 'refreshing' === $trends->feed()['status'], 'Changing Grok credentials invalidates cached feed and retry state.' );
+check( 'awaiting_refresh' === $trends->feed()['reason'], 'Changing Grok credentials invalidates cached feed and retry state.' );
+OncologyNexus_Ask_HTTP::$response = new WP_Error( 'upstream', 'Provider failed' );
+$trends->refresh();
+foreach ( array_keys( $transients ) as $key ) {
+	if ( substr( $key, -6 ) === '_retry' ) { delete_transient( $key ); }
+}
+check( 'unavailable' === $trends->feed()['status'] && 'refresh_failed' === $trends->feed()['reason'], 'Provider failure does not turn back into refreshing when its five-minute cooldown expires.' );
+check( ! isset( $trends->feed()['message'] ), 'Public feed does not disclose provider errors.' );
+$calls = OncologyNexus_Ask_HTTP::$calls;
 add_option( OncologyNexus_Ask_Trends::LOCK, time() + MINUTE_IN_SECONDS );
 check( is_wp_error( $trends->refresh() ) && $calls === OncologyNexus_Ask_HTTP::$calls, 'A concurrent refresh cannot make another paid call.' );
+check( is_wp_error( $trends->refresh( true ) ) && $calls === OncologyNexus_Ask_HTTP::$calls, 'Manual retries still respect the concurrent-refresh lock.' );
 delete_option( OncologyNexus_Ask_Trends::LOCK );
 $settings->enabled = false;
 $trends->ensure_schedule();

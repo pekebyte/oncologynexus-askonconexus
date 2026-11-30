@@ -7,6 +7,7 @@
  *   GET  /oncologynexus/v1/ask/status
  *   GET  /oncologynexus/v1/ask/suggestions
  *   GET  /oncologynexus/v1/ask/trends
+ *   GET  /oncologynexus/v1/ask/advertisement
  *
  * Admin (cookie auth + X-WP-Nonce, manage_options):
  *   POST /oncologynexus/v1/ask/reindex
@@ -14,6 +15,7 @@
  *   POST /oncologynexus/v1/ask/flush
  *   POST /oncologynexus/v1/ask/test
  *   POST /oncologynexus/v1/ask/trends/refresh
+ *   POST /oncologynexus/v1/ask/trends/test-key
  *   GET  /oncologynexus/v1/ask/logs
  */
 
@@ -70,6 +72,16 @@ class OncologyNexus_Ask_REST {
 	}
 
 	public function register_routes() {
+		register_rest_route( 'oncologynexus/v1', '/ask/trends/test-key', array(
+			'methods' => 'POST',
+			'callback' => array( $this, 'handle_test_grok_key' ),
+			'permission_callback' => array( $this, 'can_manage' ),
+		) );
+		register_rest_route( 'oncologynexus/v1', '/ask/advertisement', array(
+			'methods' => 'GET',
+			'callback' => array( $this, 'handle_advertisement' ),
+			'permission_callback' => '__return_true',
+		) );
 		register_rest_route( 'oncologynexus/v1', '/ask/trends', array(
 			'methods' => 'GET',
 			'callback' => array( $this, 'handle_trends' ),
@@ -339,8 +351,22 @@ class OncologyNexus_Ask_REST {
 		return $response;
 	}
 
+	public function handle_advertisement( WP_REST_Request $request ) {
+		$origin = $this->security->check_origin( $request );
+		if ( is_wp_error( $origin ) ) { return $this->error_response( $origin ); }
+		$response = rest_ensure_response( $this->settings->advertisement() );
+		$response->header( 'Cache-Control', 'no-store' );
+		return $response;
+	}
+
+	public function handle_test_grok_key() {
+		$response = rest_ensure_response( $this->trends->test_key() );
+		$response->header( 'Cache-Control', 'no-store' );
+		return $response;
+	}
+
 	public function handle_refresh_trends() {
-		$result = $this->trends->refresh();
+		$result = $this->trends->refresh( true );
 		if ( is_wp_error( $result ) ) { return $this->error_response( $result ); }
 		return rest_ensure_response( $result );
 	}

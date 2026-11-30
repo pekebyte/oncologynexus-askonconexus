@@ -25,11 +25,12 @@ function is_wp_error( $value ) { return $value instanceof WP_Error; }
 class WP_Error {}
 
 class OncologyNexus_Ask_Settings {
+	public $configured = true;
 	public function get( $key, $default = null ) {
 		return in_array( $key, array( 'enable_logging', 'enable_answer_cache' ), true ) ? false : $default;
 	}
 	public function is_enabled() { return true; }
-	public function is_configured() { return true; }
+	public function is_configured() { return $this->configured; }
 	public function suggested_questions() { return array(); }
 }
 class OncologyNexus_Ask_Security {
@@ -45,9 +46,12 @@ class OncologyNexus_Ask_Embeddings {
 class OncologyNexus_Ask_Vector_Store {
 	public $similarity = 0.1;
 	public $last_args;
-	public function stats() { return array( 'chunks' => 2 ); }
+	public $chunk_count = 2;
+	public $reads = 0;
+	public function stats() { return array( 'chunks' => $this->chunk_count ); }
 	public function cosine( ...$args ) { return $this->similarity; }
 	public function get_chunks( $args ) {
+		++$this->reads;
 		$this->last_args = $args;
 		$rows = array();
 		foreach ( array( 1 => 'EGFR lung cancer', 2 => 'BRCA breast cancer' ) as $id => $title ) {
@@ -66,10 +70,12 @@ class OncologyNexus_Ask_LLM {
 	public $answer = 'The library covers BRCA breast cancer research. [1]';
 	public $calls = 0;
 	public $rewrite_input = '';
+	public $rewrite_calls = 0;
 	public $rewrite_result = null;
 	public $answer_input = '';
 	public function sanitize_messages( $messages ) { return $messages; }
 	public function complete_simple( $system, $user, $args ) {
+		++$this->rewrite_calls;
 		$this->rewrite_input = $user;
 		return null !== $this->rewrite_result ? $this->rewrite_result : substr( $user, strrpos( $user, 'Latest question: ' ) + 17 );
 	}
@@ -95,11 +101,32 @@ $embeddings = new OncologyNexus_Ask_Embeddings();
 $retriever = new OncologyNexus_Ask_Retriever( $settings, $embeddings, $store, $llm );
 $service = new OncologyNexus_Ask_Service( $settings, $retriever, $llm, $store, new OncologyNexus_Ask_Security() );
 
+$old_history = array(
+	array( 'role' => 'user', 'content' => 'Tell me about PRRT' ),
+	array( 'role' => 'assistant', 'content' => 'NGS, Surveillance, SSA, PRRT, and Sequencing Strategies' ),
+);
+foreach ( array( 'hello', 'HELLO!', 'hi there', 'hello! how are you?', 'hola', '¡Buenos días!', '¿Cómo estás?', 'thanks', 'gracias', 'what can you do?', '¿Qué puedes hacer?' ) as $message ) {
+	$response = $service->ask( array( 'question' => $message, 'current_post_id' => 1, 'conversation' => $old_history ) );
+	check( '' !== $response['answer'] && empty( $response['sources'] ) && '' === $response['search_query'], 'Conversational input gets a direct citation-free response: ' . $message );
+	check( 0 === $llm->calls && 0 === $llm->rewrite_calls && 0 === $store->reads, 'Greetings and help never invoke rewriting, retrieval or generation.' );
+	check( strpos( $response['answer'], 'PRRT' ) === false && strpos( $response['answer'], 'NGS' ) === false, 'Old topics do not contaminate conversational replies.' );
+}
+$settings->configured = false;
+$store->chunk_count = 0;
+check( strpos( $service->ask( array( 'question' => 'hello' ) )['answer'], 'Hello!' ) === 0, 'Greetings also work without a configured model or built index.' );
+$settings->configured = true;
+$store->chunk_count = 2;
+
 $response = $service->ask( array( 'question' => 'BRCA', 'current_post_id' => 1 ) );
 check( $response['sources'][0]['post_id'] === 2, 'A question from a lung article can cite a different breast article.' );
 check( empty( $store->last_args['post_id'] ), 'Article context does not constrain library candidates.' );
-check( strpos( $llm->rewrite_input, 'EGFR lung cancer' ) !== false, 'The validated page title is available for reference resolution.' );
-check( strpos( $llm->answer_input, 'Current page title' ) !== false, 'Answer generation can resolve this article references.' );
+check( 0 === $llm->rewrite_calls, 'An explicit clinical topic is not rewritten using the current page.' );
+check( strpos( $llm->answer_input, 'Current page title' ) === false, 'Independent questions do not inherit page metadata.' );
+$llm->rewrite_result = 'NGS Surveillance SSA PRRT';
+$response = $service->ask( array( 'question' => 'BRCA', 'current_post_id' => 1, 'conversation' => $old_history ) );
+check( 'BRCA' === $response['search_query'] && 0 === $llm->rewrite_calls, 'Changing topic bypasses a potentially misleading rewrite.' );
+check( strpos( $llm->answer_input, 'NGS' ) === false, 'Earlier assistant output is absent from answer generation.' );
+$llm->rewrite_result = null;
 
 $calls = $llm->calls;
 $response = $service->ask( array( 'question' => 'astronauts', 'current_post_id' => 1 ) );
@@ -113,12 +140,27 @@ $store->similarity = 0.8;
 check( count( $retriever->retrieve( 'paraphrase' ) ) === 2, 'Strong semantic matches survive without exact lexical overlap.' );
 $store->similarity = 0.1;
 
-foreach ( array( 'Unsupported uncited claim.', 'An invented source. [999]' ) as $answer ) {
+foreach ( array( 'Unsupported uncited claim.', 'An invented source. [999]', 'Based on the provided library content, the site’s library does not contain information regarding "NGS, Surveillance, SSA, PRRT, and Sequencing Strategies".\n\nConsult a qualified healthcare provider [1].' ) as $answer ) {
 	$llm->answer = $answer;
 	$response = $service->ask( array( 'question' => 'BRCA', 'current_post_id' => 1 ) );
 	check( empty( $response['sources'] ) && strpos( $response['answer'], 'enough information' ) !== false, 'Unverifiable answer is replaced with insufficient information: ' . $answer );
 }
 
 $llm->rewrite_result = 'EGFR lung cancer summary';
+check( $retriever->needs_context( 'And PRRT?' ), 'A follow-up can retain context even when it contains a clinical acronym.' );
 check( $retriever->rewrite_query( 'Summarize this article', array(), 'EGFR lung cancer' ) === 'EGFR lung cancer summary', 'Page references can become standalone library searches.' );
+$llm->answer = 'The article discusses EGFR lung cancer research. [1]';
+$response = $service->ask( array( 'question' => 'Summarize this article', 'current_post_id' => 1, 'conversation' => $old_history ) );
+check( strpos( $llm->rewrite_input, 'EGFR lung cancer' ) !== false && strpos( $llm->answer_input, 'Current page title' ) !== false, 'Explicit references retain the current article context.' );
+check( strpos( $llm->rewrite_input, 'Sequencing Strategies' ) === false && strpos( $llm->answer_input, 'Sequencing Strategies' ) === false, 'Previous generated answers are never used as search subjects or answer evidence.' );
+$reads = $store->reads;
+$response = $service->ask( array( 'question' => 'What are the key takeaways?' ) );
+check( $reads === $store->reads && strpos( $response['answer'], 'Which article' ) === 0, 'Vague requests without a topic ask for clarification instead of searching random articles.' );
+$response = $service->ask( array( 'question' => 'WHAT ARE THE KEY TAKEAWAYS?', 'conversation' => array(
+	array( 'role' => 'user', 'content' => 'hello' ), array( 'role' => 'assistant', 'content' => 'Hello!' ),
+) ) );
+check( $reads === $store->reads && strpos( $response['answer'], 'Which article' ) === 0, 'A previous greeting is not treated as a clinical topic, including uppercase follow-ups.' );
+$llm->answer = 'The site covers BRCA research. [1]';
+$response = $service->ask( array( 'question' => 'Hello, what does the site say about BRCA?' ) );
+check( ! empty( $response['sources'] ) && 'Hello, what does the site say about BRCA?' === $response['search_query'], 'A greeting combined with a clinical question still searches the library.' );
 echo 'All regression checks passed.' . PHP_EOL;

@@ -16,6 +16,8 @@
 
 	function api(path, options) {
 		options = options || {};
+		var controller = options.timeoutMs ? new AbortController() : null;
+		var timer = controller ? window.setTimeout(function () { controller.abort(); }, options.timeoutMs) : null;
 
 		return fetch(restUrl + path, {
 			method: options.method || 'GET',
@@ -25,12 +27,14 @@
 				'X-WP-Nonce': config.nonce || '',
 			},
 			body: options.body ? JSON.stringify(options.body) : undefined,
+			signal: controller ? controller.signal : undefined,
 		}).then(function (response) {
 			return response.json().catch(function () {
 				return {};
 			}).then(function (payload) {
 				if (!response.ok) {
-					var message = payload && payload.message ? payload.message : strings.error || 'Request failed.';
+					var message = payload && payload.message ? payload.message :
+						'The server returned HTTP ' + response.status + ' without JSON error details. Check the server/PHP logs for this request.';
 					var error = new Error(message);
 					error.status = response.status;
 					error.payload = payload;
@@ -38,6 +42,13 @@
 				}
 				return payload;
 			});
+		}).catch(function (error) {
+			if (controller && controller.signal.aborted) {
+				throw new Error(options.timeoutMessage || 'The server did not respond in time.');
+			}
+			throw error;
+		}).finally(function () {
+			if (timer !== null) { window.clearTimeout(timer); }
 		});
 	}
 
@@ -321,12 +332,41 @@
 			return;
 		}
 
+		if (action === 'grok-key-test') {
+			event.preventDefault();
+			var keyInput = document.getElementById('onx-key-grok');
+			if (keyInput && keyInput.value.trim()) {
+				setResult(resultEl, 'Save settings first. This test checks the saved key, not the unsaved value in the input.', 'error');
+				return;
+			}
+			button.disabled = true;
+			setResult(resultEl, 'Testing the active saved key with xAI…', 'busy');
+			api('ask/trends/test-key', { method: 'POST' }).then(function (payload) {
+				setResult(resultEl, payload.message || strings.error, payload.ok ? 'ok' : 'error');
+				var details = button.closest('.onx-ask-card').querySelector('[data-onx-grok-key-details]');
+				if (details && payload.key) {
+					details.textContent = 'Active key source: ' + payload.key.source + '. Length: ' + payload.key.length + '. Ending: ' + payload.key.last_four + '. Fingerprint: ' + payload.key.fingerprint + '.';
+				}
+			}).catch(function (error) {
+				setResult(resultEl, error.message || strings.error, 'error');
+			}).finally(function () { button.disabled = false; });
+			return;
+		}
+
 		if (action === 'trends') {
 			event.preventDefault();
 			button.disabled = true;
 			setResult(resultEl, 'Searching X and matching site coverage…', 'busy');
-			api('ask/trends/refresh', { method: 'POST' }).then(function (payload) {
+			api('ask/trends/refresh', {
+				method: 'POST', timeoutMs: 120000,
+				timeoutMessage: 'The trends refresh did not respond within two minutes. It may still be running on the server. Reload Settings and check the last refresh error before retrying.',
+			}).then(function (payload) {
+				if (!Array.isArray(payload.items) || payload.status !== 'ready') {
+					throw new Error('The server returned an invalid trends response. Reload Settings and check the last refresh error.');
+				}
 				setResult(resultEl, 'Updated: ' + payload.items.length + ' sourced trend(s).', 'ok');
+				var previousError = button.closest('.onx-ask-card').querySelector('[data-onx-trends-error]');
+				if (previousError) { previousError.hidden = true; }
 			}).catch(function (error) {
 				setResult(resultEl, error.message || strings.error, 'error');
 			}).finally(function () { button.disabled = false; });

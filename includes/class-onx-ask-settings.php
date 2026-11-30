@@ -36,6 +36,7 @@ class OncologyNexus_Ask_Settings {
 			'disclaimer'              => 'Educational content only — not medical advice. Always consult a qualified clinician.',
 			'suggested_questions'     => "What are the latest advances in KRAS G12C inhibitors?\nWhich articles cover PD-L1 testing in NSCLC?\nSummarize recent conference highlights on CAR-T therapy.",
 			'system_prompt'           => '',
+			'ad_code'                 => '',
 
 			// Chat provider.
 			'chat_provider'           => 'openai',
@@ -54,6 +55,7 @@ class OncologyNexus_Ask_Settings {
 			'gemini_api_key'          => '',
 			'grok_api_key'            => '',
 			'trends_enabled'          => true,
+			'trends_refresh_minutes'  => 60,
 			'grok_trends_model'       => 'grok-4.7',
 			'openai_base_url'         => 'https://api.openai.com/v1',
 			'anthropic_base_url'      => 'https://api.anthropic.com/v1',
@@ -142,6 +144,11 @@ class OncologyNexus_Ask_Settings {
 		return (bool) $this->get( 'enabled', true );
 	}
 
+	/** Advertising is separate from questions, model prompts and provider keys. */
+	public function advertisement() {
+		return array( 'code' => $this->is_enabled() ? (string) $this->get( 'ad_code', '' ) : '' );
+	}
+
 	/**
 	 * API key for a provider. Constants take precedence over the database.
 	 *
@@ -150,11 +157,8 @@ class OncologyNexus_Ask_Settings {
 	 */
 	public function api_key( $provider ) {
 		$constant = 'ONX_ASK_' . strtoupper( $provider ) . '_API_KEY';
-		if ( defined( $constant ) && constant( $constant ) ) {
-			return trim( (string) constant( $constant ) );
-		}
-
-		return trim( (string) $this->get( $provider . '_api_key', '' ) );
+		$value = $this->key_is_constant( $provider ) ? constant( $constant ) : $this->get( $provider . '_api_key', '' );
+		return 'grok' === $provider ? self::normalize_grok_key( $value ) : trim( (string) $value );
 	}
 
 	public function has_key( $provider ) {
@@ -162,7 +166,35 @@ class OncologyNexus_Ask_Settings {
 	}
 
 	public function key_is_constant( $provider ) {
-		return defined( 'ONX_ASK_' . strtoupper( $provider ) . '_API_KEY' );
+		$constant = 'ONX_ASK_' . strtoupper( $provider ) . '_API_KEY';
+		if ( ! defined( $constant ) ) { return false; }
+		$value = 'grok' === $provider ? self::normalize_grok_key( constant( $constant ) ) : trim( (string) constant( $constant ) );
+		return '' !== $value;
+	}
+
+	/** Remove copy/paste wrappers; never truncate, HTML-sanitise or log the token. */
+	public static function normalize_grok_key( $value ) {
+		if ( ! is_string( $value ) ) { return ''; }
+		$value = preg_replace( '/[\x{200B}-\x{200D}\x{2060}\x{FEFF}]/u', '', $value ) ?? $value;
+		for ( $i = 0; $i < 3; $i++ ) {
+			$value = preg_replace( '/^[\s\p{Z}]+|[\s\p{Z}]+$/u', '', $value ) ?? trim( $value );
+			$value = preg_replace( '/^(?:export\s+)?XAI_API_KEY\s*=\s*/i', '', $value );
+			$value = preg_replace( '/^(?:Authorization\s*:\s*)?Bearer[ \t]+/i', '', $value );
+			$value = preg_replace( '/^([\x22\x27\x60])(.*)\1$/s', '$2', $value );
+			$value = preg_replace( '/^“(.*)”$|^‘(.*)’$/us', '$1$2', $value ) ?? $value;
+		}
+		return trim( $value );
+	}
+
+	/** Admin-only diagnostics: safe comparison metadata, never the full key. */
+	public function grok_key_details() {
+		$key = $this->api_key( 'grok' );
+		return array(
+			'source' => $this->key_is_constant( 'grok' ) ? 'ONX_ASK_GROK_API_KEY in wp-config.php' : 'WordPress settings',
+			'last_four' => '' !== $key ? substr( $key, -4 ) : '',
+			'length' => strlen( $key ),
+			'fingerprint' => '' !== $key ? substr( hash( 'sha256', $key ), 0, 12 ) : '',
+		);
 	}
 
 	/**
@@ -369,6 +401,14 @@ class OncologyNexus_Ask_Settings {
 		}
 
 		$out = $current;
+		if ( isset( $input['ad_code'] ) && is_string( $input['ad_code'] ) && $input['ad_code'] !== (string) $current['ad_code'] ) {
+			if ( current_user_can( 'unfiltered_html' ) ) {
+				// Preserve the complete AdSense snippet, including <ins> and scripts.
+				$out['ad_code'] = trim( $input['ad_code'] );
+			} else {
+				add_settings_error( ONX_ASK_OPTION, 'onx_ask_ad_permission', __( 'Your account cannot change advertising scripts. The previous ad code was kept.', 'onx-ask' ) );
+			}
+		}
 
 		$booleans = array( 'enabled', 'trends_enabled', 'enable_query_rewrite', 'enable_answer_cache', 'enable_logging', 'delete_data' );
 		foreach ( $booleans as $key ) {
@@ -401,8 +441,13 @@ class OncologyNexus_Ask_Settings {
 
 		// Secrets: blank means "keep the existing key".
 		foreach ( array( 'openai_api_key', 'anthropic_api_key', 'gemini_api_key', 'grok_api_key' ) as $key ) {
-			if ( isset( $input[ $key ] ) && '' !== trim( (string) $input[ $key ] ) ) {
-				$out[ $key ] = trim( sanitize_text_field( (string) $input[ $key ] ) );
+			if ( isset( $input[ $key ] ) && is_string( $input[ $key ] ) && '' !== trim( $input[ $key ] ) ) {
+				$value = 'grok_api_key' === $key ? self::normalize_grok_key( $input[ $key ] ) : trim( sanitize_text_field( (string) $input[ $key ] ) );
+				if ( 'grok_api_key' === $key && preg_match( '/[^\x21-\x7E]/', $value ) ) {
+					add_settings_error( ONX_ASK_OPTION, 'onx_ask_grok_key_format', __( 'The Grok key contains internal whitespace or non-ASCII characters. The previous key was kept. Paste only the complete API token.', 'onx-ask' ) );
+				} elseif ( '' !== $value ) {
+					$out[ $key ] = $value;
+				}
 			}
 		}
 
@@ -411,6 +456,7 @@ class OncologyNexus_Ask_Settings {
 		$out['suggested_questions'] = isset( $input['suggested_questions'] ) ? sanitize_textarea_field( (string) $input['suggested_questions'] ) : $current['suggested_questions'];
 
 		$numbers = array(
+			'trends_refresh_minutes' => array( 15, 1440, 'int' ),
 			'temperature'          => array( 0, 2, 'float' ),
 			'max_output_tokens'    => array( 64, 8192, 'int' ),
 			'embedding_dimensions' => array( 0, 4096, 'int' ),

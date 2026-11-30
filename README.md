@@ -288,6 +288,47 @@ Useful filters:
 
 ## Frontend integration
 
+### AdSense after the first response
+
+In **Ask OncoNexus → Settings → Chat advertising — AdSense**, save the complete
+AdSense ad-unit snippet (loader, `<ins>` tag and initialization script), just as
+used elsewhere on the site. A responsive display unit fits the available chat
+width. The field is empty by default; clearing it disables the advertisement.
+Saving or changing executable ad code requires `unfiltered_html`, in addition to
+the plugin settings page's `manage_options` permission. Users lacking that
+permission keep the previous snippet; the setting is never silently stripped.
+
+`GET /wp-json/oncologynexus/v1/ask/advertisement` returns only `{ code }`, with the
+same origin checks as Ask. The frontend fetches it after the first completed,
+nonempty, noncancelled response. A single labelled block stays below that answer
+for the rest of the conversation; welcome screens and streaming/error states
+never load it. Starting a new conversation resets the placement. Disabled
+assistants return an empty snippet. Advertising is absent from model prompts,
+answer caches and question payloads. Snippets use the existing site's `AdUnit`
+renderer, which executes initialization scripts and avoids reloading a library
+already loaded elsewhere on the page. A deployed frontend rebuild is required.
+
+Run the offline settings checks with `php tests/advertisement.php` from the plugin
+directory. These checks cover intact AdSense code, edit permissions, disabled ads
+and credential isolation; they do not call the advertising network.
+
+### Conversation routing and topic changes
+
+Complete greetings, thanks, farewells and capability questions in English or
+Spanish receive direct replies without query rewriting, embeddings, retrieval
+or generation. These replies contain no source citations and also work before
+the chat provider or library index is configured. A mixed message such as
+"Hello, what does the site say about BRCA?" still searches the library normally.
+
+Standalone questions keep their own topic. Only ambiguous follow-ups and current
+page references use query rewriting; earlier assistant answers are excluded from
+that rewrite. Generation receives the latest question, resolved search, and
+retrieved passages rather than previous generated answers. A vague request such
+as "What are the key takeaways?" without any article/topic context asks for
+clarification. The interface displays the medical disclaimer separately, so a
+refusal padded with a cited disclaimer is not accepted as a grounded answer.
+The rewrite cache and grounding prompt invalidate answers from the older flow.
+
 ### Trends in Ask OncoIntelligence
 
 In **Ask OncoNexus → Settings → Trending on X — Grok**, enable trends and save
@@ -297,9 +338,34 @@ The Grok model is configurable (default `grok-4.7`) and must support X Search an
 structured outputs. See the [xAI X Search documentation](https://docs.x.ai/developers/tools/x-search)
 and [structured output format](https://docs.x.ai/developers/model-capabilities/text/structured-outputs).
 
-WP-Cron refreshes the shared feed hourly through `/v1/responses` with `x_search`
+**Test saved Grok key** checks the effective credential against xAI's
+[`GET /v1/api-key` endpoint](https://docs.x.ai/developers/rest-api-reference/inference/other),
+without generating text or searching X. Save the input before testing. The admin
+screen reports the active source (dashboard or nonempty `ONX_ASK_GROK_API_KEY`),
+length, last four characters and a short SHA-256 fingerprint. The diagnostic
+payload never includes the full key or xAI account/user details. The test confirms
+credential recognition and reports disabled/blocked keys or teams; it does not
+prove model/X Search access or available quota. Its admin-only
+`POST /ask/trends/test-key` route requires `manage_options` and WordPress REST
+authentication and is never part of the public status or feed.
+
+Grok keys are normalized both when saved and when read from settings/constants:
+surrounding Unicode whitespace, zero-width copy artifacts, paired quotes and
+`Bearer`/`XAI_API_KEY=` wrappers are removed, while token bytes and case are
+preserved. Internal whitespace/non-ASCII values are rejected before transmission;
+invalid saves preserve the previous key. An empty constant falls back to the
+dashboard key and does not lock the field. A nonempty constant still overrides
+dashboard values and the UI explicitly identifies that source. Provider headers
+contain exactly one `Bearer` prefix. Offline checks: `php tests/grok-key.php` and
+`php tests/grok-empty-constant.php` (the first also requires mbstring).
+
+WP-Cron refreshes the shared feed every hour by default through `/v1/responses` with `x_search`
 over the last 72 hours. Configure a real system cron to run WordPress scheduled
-events reliably on low-traffic sites. **Refresh trends** provides an authenticated
+events on time. **Refresh interval (minutes)** accepts 15–1440 minutes and defaults
+to 60. Saving settings replaces the schedule using the last successful refresh
+time, so changing unrelated settings does not trigger an unnecessary paid refresh.
+Existing hourly events migrate automatically to the configured interval.
+**Refresh trends** provides an authenticated
 manual refresh after saving settings; this and scheduled refreshes incur xAI costs.
 Public `GET /wp-json/oncologynexus/v1/ask/trends` reads cached data only. It accepts
 no search prompt, refresh flag or provider credentials. Admin
@@ -318,8 +384,20 @@ nonexcluded content before being returned. Broad oncology keywords alone do not
 produce site references. These links indicate related coverage, not verification
 of claims on X. Build the site index to enable related links; trends can still
 appear without a related article. The feed retains its original timestamp and
-is marked stale after one hour; the last good result expires after 24 hours.
-Failures have a five-minute retry cooldown and concurrent refreshes share a lock.
+is marked stale after the configured interval; the last good result is retained
+for at least 24 hours, or twice the configured interval if that is longer.
+Automatic refresh failures have a five-minute retry cooldown; the authenticated
+**Refresh trends** button can retry immediately, while still respecting the
+concurrent-refresh lock. Missing keys, disabled features and automatic cooldowns
+have separate error messages. Redacted provider errors (such as HTTP status,
+model access or quota failures) are shown only to administrators, never in the
+public feed. A successful refresh clears the cooldown and previous error.
+An empty cache reports `refreshing` only while a worker lock is active. Otherwise
+it reports `unavailable` with a safe `awaiting_refresh` or `refresh_failed` reason;
+expiration of the five-minute cooldown does not imply a new search is running.
+The manual refresh button stops waiting after two minutes and explains that a
+server job may still be running; it never automatically repeats a paid request.
+Run `node tests/admin-trends.mjs` for the dashboard refresh/timeout checks.
 
 The general welcome screen in `src/components/ask/TrendingTopics.js` consumes this
 feed in the browser, separately from chat history, with loading, empty, unavailable
@@ -385,7 +463,7 @@ the plugin's citation numbers and content type labels. Provider credentials stay
 in WordPress.
 
 Local mock answers require `NEXT_PUBLIC_ASK_MOCK=true`; they are disabled by
-default. Placeholder ads require `NEXT_PUBLIC_ASK_AD_PLACEHOLDERS=true`.
+default. Ads use the snippet saved in the plugin; no placeholder flag is needed.
 
 Run `npm run test:ask` in the frontend directory to verify the adapter, request
 contract, errors, source links, streaming compatibility and cancellation.

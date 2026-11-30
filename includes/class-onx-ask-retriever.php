@@ -60,6 +60,17 @@ class OncologyNexus_Ask_Retriever {
 		$this->llm        = $llm;
 	}
 
+	/** Only ambiguous follow-ups and page references need conversation context. */
+	public function needs_context( $question ) {
+		$text = trim( preg_replace( '/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/u', '', (string) $question ) );
+		if ( preg_match( '/\b(?:(?:this|that|current)\s+(?:article|video|podcast|page|post|study|trial)|(?:este|esta|ese|esa)\s+(?:artículo|articulo|vídeo|video|podcast|página|pagina|estudio|ensayo))\b/iu', $text ) ) { return true; }
+		if ( preg_match( '/^(?:why|why not|tell me more|go on|continue|summari[sz]e(?: this)?|summary|what are the key takeaways|where do the experts disagree|what factors guide treatment selection|what were the main discussion points|res[uú]melo|resume|resumen|por qu[eé]|cu[eé]ntame m[aá]s)$/iu', $text ) ) { return true; }
+		return (bool) preg_match(
+			'/\b(?:it|its|they|them|their|this|that|these|those|eso|ello|ellos|ellas|estos|estas)\b|^(?:and\b|what about\b|how about\b|y\b)/iu',
+			$text
+		);
+	}
+
 	/**
 	 * Rewrite a follow-up question into a standalone search query.
 	 *
@@ -70,16 +81,19 @@ class OncologyNexus_Ask_Retriever {
 	 */
 	public function rewrite_query( $question, array $history = array(), $page_title = '' ) {
 		$question = trim( (string) $question );
-		if ( ! $this->settings->get( 'enable_query_rewrite', true ) || '' === $question ) {
+		if ( ! $this->settings->get( 'enable_query_rewrite', true ) || '' === $question || ! $this->needs_context( $question ) ) {
 			return $question;
 		}
 
 		$history = $this->llm->sanitize_messages( $history );
+		// Previous generated answers may themselves be wrong; never promote them
+		// into search subjects. User turns provide the conversational reference.
+		$history = array_values( array_filter( $history, static function ( $message ) { return 'user' === $message['role']; } ) );
 		if ( empty( $history ) && '' === $page_title ) {
 			return $question;
 		}
 
-		$cache_key = 'onx_ask_qr_' . md5( 'library-v2|' . $question . '|' . wp_json_encode( $history ) . '|' . $page_title );
+		$cache_key = 'onx_ask_qr_' . md5( 'library-v3|' . $question . '|' . wp_json_encode( $history ) . '|' . $page_title );
 		$cached    = get_transient( $cache_key );
 		if ( is_string( $cached ) && '' !== $cached ) {
 			return $cached;
