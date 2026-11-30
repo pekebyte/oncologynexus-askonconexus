@@ -41,6 +41,7 @@ class OncologyNexus_Ask_Installer {
 		wp_clear_scheduled_hook( 'onx_ask_daily_sync' );
 		wp_clear_scheduled_hook( 'onx_ask_index_batch' );
 		wp_clear_scheduled_hook( 'onx_ask_index_post' );
+		wp_clear_scheduled_hook( OncologyNexus_Ask_Trends::HOOK );
 	}
 
 	/**

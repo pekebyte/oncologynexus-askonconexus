@@ -6,12 +6,14 @@
  *   POST /oncologynexus/v1/ask
  *   GET  /oncologynexus/v1/ask/status
  *   GET  /oncologynexus/v1/ask/suggestions
+ *   GET  /oncologynexus/v1/ask/trends
  *
  * Admin (cookie auth + X-WP-Nonce, manage_options):
  *   POST /oncologynexus/v1/ask/reindex
  *   GET  /oncologynexus/v1/ask/index-status
  *   POST /oncologynexus/v1/ask/flush
  *   POST /oncologynexus/v1/ask/test
+ *   POST /oncologynexus/v1/ask/trends/refresh
  *   GET  /oncologynexus/v1/ask/logs
  */
 
@@ -42,6 +44,9 @@ class OncologyNexus_Ask_REST {
 	/** @var OncologyNexus_Ask_Security */
 	private $security;
 
+	/** @var OncologyNexus_Ask_Trends */
+	private $trends;
+
 	public function __construct(
 		OncologyNexus_Ask_Settings $settings,
 		OncologyNexus_Ask_Service $service,
@@ -49,7 +54,8 @@ class OncologyNexus_Ask_REST {
 		OncologyNexus_Ask_Vector_Store $store,
 		OncologyNexus_Ask_LLM $llm,
 		OncologyNexus_Ask_Embeddings $embeddings,
-		OncologyNexus_Ask_Security $security
+		OncologyNexus_Ask_Security $security,
+		OncologyNexus_Ask_Trends $trends
 	) {
 		$this->settings   = $settings;
 		$this->service    = $service;
@@ -58,11 +64,22 @@ class OncologyNexus_Ask_REST {
 		$this->llm        = $llm;
 		$this->embeddings = $embeddings;
 		$this->security   = $security;
+		$this->trends     = $trends;
 
 		add_action( 'rest_api_init', array( $this, 'register_routes' ) );
 	}
 
 	public function register_routes() {
+		register_rest_route( 'oncologynexus/v1', '/ask/trends', array(
+			'methods' => 'GET',
+			'callback' => array( $this, 'handle_trends' ),
+			'permission_callback' => '__return_true',
+		) );
+		register_rest_route( 'oncologynexus/v1', '/ask/trends/refresh', array(
+			'methods' => 'POST',
+			'callback' => array( $this, 'handle_refresh_trends' ),
+			'permission_callback' => array( $this, 'can_manage' ),
+		) );
 		register_rest_route(
 			'oncologynexus/v1',
 			'/ask',
@@ -261,7 +278,7 @@ class OncologyNexus_Ask_REST {
 			array(
 				'question'     => $request->get_param( 'question' ),
 				'conversation' => $session_key ? $session['history'] : $request->get_param( 'conversation' ),
-				'post_id'      => $post_id,
+				'current_post_id' => $post_id,
 				'post_types'   => $request->get_param( 'post_types' ),
 				'session_id'   => $request->get_param( 'session_id' ),
 			)
@@ -314,6 +331,20 @@ class OncologyNexus_Ask_REST {
 	 * @param WP_REST_Request $request Request.
 	 * @return WP_REST_Response
 	 */
+	public function handle_trends( WP_REST_Request $request ) {
+		$origin = $this->security->check_origin( $request );
+		if ( is_wp_error( $origin ) ) { return $this->error_response( $origin ); }
+		$response = rest_ensure_response( $this->trends->feed() );
+		$response->header( 'Cache-Control', 'no-store' );
+		return $response;
+	}
+
+	public function handle_refresh_trends() {
+		$result = $this->trends->refresh();
+		if ( is_wp_error( $result ) ) { return $this->error_response( $result ); }
+		return rest_ensure_response( $result );
+	}
+
 	public function handle_reindex( WP_REST_Request $request ) {
 		$mode = (string) $request->get_param( 'mode' );
 		$count = $this->indexer->queue_reindex(

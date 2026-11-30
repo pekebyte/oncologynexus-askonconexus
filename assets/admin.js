@@ -321,6 +321,18 @@
 			return;
 		}
 
+		if (action === 'trends') {
+			event.preventDefault();
+			button.disabled = true;
+			setResult(resultEl, 'Searching X and matching site coverage…', 'busy');
+			api('ask/trends/refresh', { method: 'POST' }).then(function (payload) {
+				setResult(resultEl, 'Updated: ' + payload.items.length + ' sourced trend(s).', 'ok');
+			}).catch(function (error) {
+				setResult(resultEl, error.message || strings.error, 'error');
+			}).finally(function () { button.disabled = false; });
+			return;
+		}
+
 		if (action === 'reindex') {
 			event.preventDefault();
 			var mode = button.getAttribute('data-mode') || 'all';

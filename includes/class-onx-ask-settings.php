@@ -52,6 +52,9 @@ class OncologyNexus_Ask_Settings {
 			'openai_api_key'          => '',
 			'anthropic_api_key'       => '',
 			'gemini_api_key'          => '',
+			'grok_api_key'            => '',
+			'trends_enabled'          => true,
+			'grok_trends_model'       => 'grok-4.7',
 			'openai_base_url'         => 'https://api.openai.com/v1',
 			'anthropic_base_url'      => 'https://api.anthropic.com/v1',
 			'gemini_base_url'         => 'https://generativelanguage.googleapis.com/v1beta',
@@ -142,7 +145,7 @@ class OncologyNexus_Ask_Settings {
 	/**
 	 * API key for a provider. Constants take precedence over the database.
 	 *
-	 * @param string $provider openai|anthropic|gemini.
+	 * @param string $provider openai|anthropic|gemini|grok.
 	 * @return string
 	 */
 	public function api_key( $provider ) {
@@ -367,7 +370,7 @@ class OncologyNexus_Ask_Settings {
 
 		$out = $current;
 
-		$booleans = array( 'enabled', 'enable_query_rewrite', 'enable_answer_cache', 'enable_logging', 'delete_data' );
+		$booleans = array( 'enabled', 'trends_enabled', 'enable_query_rewrite', 'enable_answer_cache', 'enable_logging', 'delete_data' );
 		foreach ( $booleans as $key ) {
 			$out[ $key ] = ! empty( $input[ $key ] );
 		}
@@ -381,6 +384,7 @@ class OncologyNexus_Ask_Settings {
 			'openai_base_url',
 			'anthropic_base_url',
 			'gemini_base_url',
+			'grok_trends_model',
 		);
 		foreach ( $text_fields as $key ) {
 			if ( isset( $input[ $key ] ) ) {
@@ -396,7 +400,7 @@ class OncologyNexus_Ask_Settings {
 		$out['gemini_base_url']    = esc_url_raw( $out['gemini_base_url'] );
 
 		// Secrets: blank means "keep the existing key".
-		foreach ( array( 'openai_api_key', 'anthropic_api_key', 'gemini_api_key' ) as $key ) {
+		foreach ( array( 'openai_api_key', 'anthropic_api_key', 'gemini_api_key', 'grok_api_key' ) as $key ) {
 			if ( isset( $input[ $key ] ) && '' !== trim( (string) $input[ $key ] ) ) {
 				$out[ $key ] = trim( sanitize_text_field( (string) $input[ $key ] ) );
 			}

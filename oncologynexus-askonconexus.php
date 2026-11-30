@@ -50,6 +50,7 @@ require_once ONX_ASK_DIR . 'includes/class-onx-ask-vector-store.php';
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-llm.php';
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-indexer.php';
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-retriever.php';
+require_once ONX_ASK_DIR . 'includes/class-onx-ask-trends.php';
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-security.php';
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-service.php';
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-rest.php';
@@ -88,6 +89,9 @@ final class OncologyNexus_Ask {
 	/** @var OncologyNexus_Ask_Retriever */
 	public $retriever;
 
+	/** @var OncologyNexus_Ask_Trends */
+	public $trends;
+
 	/** @var OncologyNexus_Ask_Indexer */
 	public $indexer;
 
@@ -118,10 +122,11 @@ final class OncologyNexus_Ask {
 		$this->store      = new OncologyNexus_Ask_Vector_Store();
 		$this->llm        = new OncologyNexus_Ask_LLM( $this->settings );
 		$this->retriever  = new OncologyNexus_Ask_Retriever( $this->settings, $this->embeddings, $this->store, $this->llm );
+		$this->trends     = new OncologyNexus_Ask_Trends( $this->settings, $this->retriever );
 		$this->indexer    = new OncologyNexus_Ask_Indexer( $this->settings, $this->content, $this->chunker, $this->embeddings, $this->store );
 		$this->security   = new OncologyNexus_Ask_Security( $this->settings );
 		$this->service    = new OncologyNexus_Ask_Service( $this->settings, $this->retriever, $this->llm, $this->store, $this->security );
-		$this->rest       = new OncologyNexus_Ask_REST( $this->settings, $this->service, $this->indexer, $this->store, $this->llm, $this->embeddings, $this->security );
+		$this->rest       = new OncologyNexus_Ask_REST( $this->settings, $this->service, $this->indexer, $this->store, $this->llm, $this->embeddings, $this->security, $this->trends );
 
 		if ( is_admin() ) {
 			$this->admin = new OncologyNexus_Ask_Admin( $this->settings, $this->indexer, $this->store, $this->llm, $this->embeddings );

@@ -288,6 +288,52 @@ Useful filters:
 
 ## Frontend integration
 
+### Trends in Ask OncoIntelligence
+
+In **Ask OncoNexus → Settings → Trending on X — Grok**, enable trends and save
+the separate Grok/xAI API key. Alternatively define `ONX_ASK_GROK_API_KEY` in
+`wp-config.php`. The chat and embedding providers remain independently configured.
+The Grok model is configurable (default `grok-4.7`) and must support X Search and
+structured outputs. See the [xAI X Search documentation](https://docs.x.ai/developers/tools/x-search)
+and [structured output format](https://docs.x.ai/developers/model-capabilities/text/structured-outputs).
+
+WP-Cron refreshes the shared feed hourly through `/v1/responses` with `x_search`
+over the last 72 hours. Configure a real system cron to run WordPress scheduled
+events reliably on low-traffic sites. **Refresh trends** provides an authenticated
+manual refresh after saving settings; this and scheduled refreshes incur xAI costs.
+Public `GET /wp-json/oncologynexus/v1/ask/trends` reads cached data only. It accepts
+no search prompt, refresh flag or provider credentials. Admin
+`POST /ask/trends/refresh` requires `manage_options` and WordPress authentication.
+
+At most six discussions are displayed, with at least two distinct recent X posts
+per topic whose URLs also occur in the provider's citations/annotations. Post IDs
+are canonicalized and checked for age; incomplete, malformed and untraceable
+responses cannot replace a previous feed. The UI describes discussions found by
+Grok, not an official X platform-wide ranking, and does not invent engagement
+counts. Source provenance does not guarantee the truth of a social-media claim.
+
+Related site links come exclusively from the local content index, require an
+overlapping specific search term, and are rechecked for published, unprotected,
+nonexcluded content before being returned. Broad oncology keywords alone do not
+produce site references. These links indicate related coverage, not verification
+of claims on X. Build the site index to enable related links; trends can still
+appear without a related article. The feed retains its original timestamp and
+is marked stale after one hour; the last good result expires after 24 hours.
+Failures have a five-minute retry cooldown and concurrent refreshes share a lock.
+
+The general welcome screen in `src/components/ask/TrendingTopics.js` consumes this
+feed in the browser, separately from chat history, with loading, empty, unavailable
+and stale states. `NEXT_PUBLIC_ASK_TRENDS_API_URL` may override the WordPress feed
+URL; it is a public endpoint, never an API key. No static/mock trend fallback is
+shown. Clicking a topic asks about the site's coverage; X posts and related site
+content each have separate links.
+
+Offline backend checks (PHP 7.4+ with mbstring):
+
+```bash
+php wp-content/plugins/oncologynexus-askonconexus/tests/trends.php
+```
+
 The existing **Ask OncoIntelligence AI** launcher and chat window in
 `src/components/ask/` call this plugin directly from the browser. The app remains
 a static Next.js export; no Next.js API route or provider key is needed.
@@ -305,8 +351,25 @@ Rebuild/redeploy the frontend after changing public environment variables.
 
 The browser sends `{ ask_session_id, question, mode, page }` where `mode` is
 `general` or `article` and `page.post_id` identifies the current article, video or
-podcast. Article mode restricts retrieval to that published, unprotected post;
-its ID is also included in answer cache keys. General mode searches the library.
+podcast. Both modes search the indexed site library. Article mode validates the
+published, unprotected current post and uses its title to resolve references such
+as "summarize this article"; unrelated questions keep their own topic. Its ID is
+included in answer cache keys and session history stays isolated by article.
+Query rewriting must be enabled to resolve references to the current page.
+
+Candidates need a lexical match or a raw cosine similarity of at least 0.35
+(adjustable with `onx_ask_min_dense_similarity`) before relative ranking. When
+retrieval finds no evidence, or generation returns no citation matching a retrieved
+source, the assistant returns an insufficient-information response. The grounding
+prompt also requires direct support for each factual claim and forbids replacing
+an unanswered question with an unrelated article summary. Citations alone do not
+guarantee factual correctness; provider behaviour still needs production evaluation.
+
+Run the offline retrieval/grounding regression checks with PHP 7.4+ and mbstring:
+
+```bash
+php wp-content/plugins/oncologynexus-askonconexus/tests/library-search.php
+```
 
 An opaque session ID identifies server-side history, scoped by hashed client IP
 and article. History expires after 20 idle minutes and retains at most eight

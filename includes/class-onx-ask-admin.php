@@ -301,6 +301,33 @@ class OncologyNexus_Ask_Admin {
 			</div>
 
 			<div class="onx-ask-card">
+				<h2><span class="dashicons dashicons-chart-line"></span> <?php esc_html_e( 'Trending on X — Grok', 'onx-ask' ); ?></h2>
+				<p class="onx-ask-muted"><?php esc_html_e( 'Fills the trends section inside Ask OncoIntelligence with oncology discussions found on X over the last 72 hours. Refreshes hourly using WP-Cron. X sources and related site content are shown separately. xAI search and token charges apply.', 'onx-ask' ); ?></p>
+				<div class="onx-ask-grid">
+					<div class="onx-ask-field">
+						<label class="onx-ask-switch">
+							<input type="hidden" name="<?php echo esc_attr( $this->field_name( 'trends_enabled' ) ); ?>" value="0">
+							<input type="checkbox" name="<?php echo esc_attr( $this->field_name( 'trends_enabled' ) ); ?>" value="1" <?php checked( 1, (int) $this->settings->get( 'trends_enabled', true ) ); ?>>
+							<span><?php esc_html_e( 'Enable Grok trends', 'onx-ask' ); ?></span>
+						</label>
+					</div>
+					<div class="onx-ask-field">
+						<label for="onx-grok-model"><?php esc_html_e( 'Grok model with X Search support', 'onx-ask' ); ?></label>
+						<input type="text" id="onx-grok-model" name="<?php echo esc_attr( $this->field_name( 'grok_trends_model' ) ); ?>" value="<?php echo esc_attr( (string) $this->settings->get( 'grok_trends_model' ) ); ?>" class="regular-text" required>
+					</div>
+				</div>
+				<?php $this->render_key_field( 'grok', 'Grok / xAI API key (trends only)' ); ?>
+				<p class="description"><?php esc_html_e( 'Independent of the chat and embedding providers. You can also define ONX_ASK_GROK_API_KEY in wp-config.php. Save settings before refreshing.', 'onx-ask' ); ?></p>
+				<div class="onx-ask-actions">
+					<button type="button" class="button" data-onx-action="trends"><?php esc_html_e( 'Refresh trends', 'onx-ask' ); ?></button>
+					<span class="onx-ask-inline-result" data-onx-result></span>
+				</div>
+				<?php if ( get_option( 'onx_ask_trends_error', '' ) ) : ?>
+					<p class="description"><?php echo esc_html( (string) get_option( 'onx_ask_trends_error' ) ); ?></p>
+				<?php endif; ?>
+			</div>
+
+			<div class="onx-ask-card">
 				<h2><span class="dashicons dashicons-search"></span> <?php esc_html_e( 'Retrieval', 'onx-ask' ); ?></h2>
 				<p class="onx-ask-muted"><?php esc_html_e( 'Hybrid retrieval combines dense cosine similarity with BM25, then diversifies passages with MMR. Defaults work well for most editorial sites.', 'onx-ask' ); ?></p>
 
