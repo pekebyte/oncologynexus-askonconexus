@@ -65,6 +65,7 @@ class OncologyNexus_Ask_HTTP {
 	private static function request( $method, $url, array $args, $retries ) {
 		$timeout = isset( $args['timeout'] ) ? (int) $args['timeout'] : 45;
 		$timeout = (int) apply_filters( 'onx_ask_http_timeout', $timeout, $url );
+		$args['timeout'] = max( 5, $timeout );
 
 		$attempt = 0;
 		do {

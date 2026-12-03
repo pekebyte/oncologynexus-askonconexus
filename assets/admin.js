@@ -357,19 +357,31 @@
 			event.preventDefault();
 			button.disabled = true;
 			setResult(resultEl, 'Searching X and matching site coverage…', 'busy');
-			api('ask/trends/refresh', {
-				method: 'POST', timeoutMs: 120000,
-				timeoutMessage: 'The trends refresh did not respond within two minutes. It may still be running on the server. Reload Settings and check the last refresh error before retrying.',
-			}).then(function (payload) {
-				if (!Array.isArray(payload.items) || payload.status !== 'ready') {
-					throw new Error('The server returned an invalid trends response. Reload Settings and check the last refresh error.');
+			var attempts = 0;
+			function checkRefresh(payload) {
+				if (payload.status === 'ready' && Array.isArray(payload.items)) {
+					setResult(resultEl, 'Updated: ' + payload.items.length + ' sourced trend(s).', 'ok');
+					var previousError = button.closest('.onx-ask-card').querySelector('[data-onx-trends-error]');
+					if (previousError) { previousError.hidden = true; }
+					button.disabled = false;
+					return;
 				}
-				setResult(resultEl, 'Updated: ' + payload.items.length + ' sourced trend(s).', 'ok');
-				var previousError = button.closest('.onx-ask-card').querySelector('[data-onx-trends-error]');
-				if (previousError) { previousError.hidden = true; }
-			}).catch(function (error) {
+				if (payload.status !== 'queued' && payload.status !== 'running') {
+					throw new Error(payload.message || 'The server returned an invalid trends response. Reload Settings and check the last refresh error.');
+				}
+				if (++attempts > 60) {
+					throw new Error('The refresh has not finished after five minutes. Check WordPress cron and the last refresh error.');
+				}
+				window.setTimeout(function () {
+					api('ask/trends/refresh/status', { timeoutMs: 15000 }).then(checkRefresh).catch(refreshError);
+				}, 5000);
+			}
+			function refreshError(error) {
 				setResult(resultEl, error.message || strings.error, 'error');
-			}).finally(function () { button.disabled = false; });
+				button.disabled = false;
+			}
+			api('ask/trends/refresh', { method: 'POST', timeoutMs: 15000 })
+				.then(checkRefresh).catch(refreshError);
 			return;
 		}
 

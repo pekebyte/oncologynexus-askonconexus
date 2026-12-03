@@ -58,10 +58,10 @@ test('a stalled manual refresh ends the busy state without starting another paid
         });
     });
     const timer = [...d.timers.values()][0];
-    assert.equal(timer.delay, 120000);
+    assert.equal(timer.delay, 15000);
     timer.callback();
     await settle();
-    assert.match(d.result.textContent, /two minutes.*may still be running/);
+    assert.match(d.result.textContent, /did not respond in time/);
     assert.equal(d.button.disabled, false);
     assert.equal(d.result.className, 'onx-ask-inline-result is-error');
     assert.equal(d.timers.size, 0);
@@ -85,4 +85,29 @@ test('a proxy or PHP error exposes the HTTP status instead of Something went wro
     assert.match(d.result.textContent, /HTTP 504 without JSON error details/);
     assert.equal(d.result.className, 'onx-ask-inline-result is-error');
     assert.equal(d.button.disabled, false);
+});
+
+
+test('a queued refresh polls status without starting another refresh', async () => {
+    let calls = 0;
+    const d = dashboard(async (url, options) => {
+        calls++;
+        if (calls === 1) {
+            assert.equal(options.method, 'POST');
+            return Response.json({ status: 'queued' });
+        }
+        assert.ok(url.endsWith('/ask/trends/refresh/status'));
+        assert.equal(options.method, 'GET');
+        return Response.json({ status: 'ready', items: [{ id: 'topic' }] });
+    });
+    await settle();
+    assert.equal(d.button.disabled, true);
+    const timer = [...d.timers.values()][0];
+    assert.equal(timer.delay, 5000);
+    d.timers.clear();
+    timer.callback();
+    await settle();
+    assert.equal(d.result.textContent, 'Updated: 1 sourced trend(s).');
+    assert.equal(d.button.disabled, false);
+    assert.equal(calls, 2);
 });

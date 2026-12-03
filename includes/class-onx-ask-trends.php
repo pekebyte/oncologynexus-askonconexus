@@ -9,6 +9,10 @@ class OncologyNexus_Ask_Trends {
 	const LOCK = 'onx_ask_trends_lock';
 	const SCHEDULE = 'onx_ask_trends_interval';
 	const TERM_HOOK = 'onx_ask_refresh_term_trends';
+	const PREVIEW_HOOK = 'onx_ask_refresh_x_preview';
+	const MANUAL_HOOK = 'onx_ask_manual_refresh_trends';
+	const MANUAL_STATE = 'onx_ask_manual_trends_state';
+	const MANUAL_QUEUE = 'onx_ask_manual_trends_queue';
 	private $settings;
 	private $retriever;
 
@@ -19,6 +23,8 @@ class OncologyNexus_Ask_Trends {
 		add_action( 'init', array( $this, 'ensure_schedule' ) );
 		add_action( self::HOOK, array( $this, 'refresh' ) );
 		add_action( self::TERM_HOOK, array( $this, 'refresh_term' ), 10, 2 );
+		add_action( self::PREVIEW_HOOK, array( $this, 'refresh_post_preview' ), 10, 2 );
+		add_action( self::MANUAL_HOOK, array( $this, 'run_manual_refresh' ) );
 		add_action( 'update_option_' . ONX_ASK_OPTION, array( $this, 'settings_changed' ) );
 	}
 
@@ -156,12 +162,49 @@ class OncologyNexus_Ask_Trends {
 		unset( $cached['generated_timestamp'] );
 		// Revalidate visibility even for an already cached related link.
 		foreach ( $cached['items'] as &$item ) {
+			foreach ( $item['x_sources'] as &$source ) {
+				$preview = get_transient( $this->preview_key( $source['url'] ) );
+				if ( is_array( $preview ) ) { $source = array_merge( $source, $preview ); }
+			}
+			unset( $source );
 			$item['related_content'] = array_values( array_filter( $item['related_content'], function ( $source ) {
 				return $this->is_public_source( $source['post_id'] );
 			} ) );
 		}
 		unset( $item );
 		return $cached;
+	}
+
+	/** Queue the administrator's refresh without waiting for Grok in the HTTP request. */
+	public function queue_manual_refresh() {
+		$expires = (int) get_option( self::MANUAL_QUEUE, 0 );
+		if ( $expires && $expires < time() ) { delete_option( self::MANUAL_QUEUE ); }
+		if ( ! add_option( self::MANUAL_QUEUE, time() + 10 * MINUTE_IN_SECONDS, '', 'no' ) ) { return $this->manual_refresh_status(); }
+		set_transient( self::MANUAL_STATE, array( 'status' => 'queued' ), 10 * MINUTE_IN_SECONDS );
+		if ( ! wp_schedule_single_event( time(), self::MANUAL_HOOK ) ) {
+			delete_option( self::MANUAL_QUEUE );
+			delete_transient( self::MANUAL_STATE );
+			return new WP_Error( 'onx_trends_schedule_failed', __( 'Could not schedule the trends refresh. Check WordPress cron.', 'onx-ask' ) );
+		}
+		return array( 'status' => 'queued' );
+	}
+
+	public function manual_refresh_status() {
+		$state = get_transient( self::MANUAL_STATE );
+		return is_array( $state ) ? $state : array( 'status' => 'unavailable', 'message' => __( 'No refresh status is available. Check WordPress cron and retry.', 'onx-ask' ) );
+	}
+
+	public function run_manual_refresh() {
+		set_transient( self::MANUAL_STATE, array( 'status' => 'running' ), 10 * MINUTE_IN_SECONDS );
+		try {
+			$result = $this->refresh( true );
+			$state = is_wp_error( $result )
+				? array( 'status' => 'failed', 'message' => $result->get_error_message() )
+				: array( 'status' => 'ready', 'items' => $result['items'] );
+			set_transient( self::MANUAL_STATE, $state, 10 * MINUTE_IN_SECONDS );
+		} finally {
+			delete_option( self::MANUAL_QUEUE );
+		}
 	}
 
 	/** Cron respects the cooldown; authenticated manual retries may bypass it. */
@@ -192,6 +235,8 @@ class OncologyNexus_Ask_Trends {
 			return new WP_Error( 'onx_trends_busy', __( 'A trends refresh is already running.', 'onx-ask' ) );
 		}
 		try {
+			// X Search can take several minutes; hosts may still impose a lower limit.
+			if ( function_exists( 'set_time_limit' ) ) { @set_time_limit( 300 ); }
 			$result = $this->discover( $term );
 			if ( is_wp_error( $result ) ) {
 				set_transient( $this->cache_key( $term ) . '_retry', array( 'message' => $result->get_error_message() ), 5 * MINUTE_IN_SECONDS );
@@ -200,9 +245,16 @@ class OncologyNexus_Ask_Trends {
 				if ( ! $term ) { update_option( 'onx_ask_trends_error', $result->get_error_message(), false ); }
 				return $result;
 			}
+			$preview_delay = 1;
 			foreach ( $result as &$item ) {
 				foreach ( $item['x_sources'] as &$source ) {
-					$source = array_merge( $source, $this->post_preview( $source['original_url'] ) );
+					$args = array( $source['url'], $source['original_url'] );
+					if ( false === get_transient( $this->preview_key( $source['url'] ) ) && ! wp_next_scheduled( self::PREVIEW_HOOK, $args ) ) {
+						if ( wp_schedule_single_event( time() + $preview_delay, self::PREVIEW_HOOK, $args ) ) {
+							set_transient( $this->preview_key( $source['url'] ), array( 'preview_status' => 'pending' ), 10 * MINUTE_IN_SECONDS );
+							$preview_delay += 10;
+						}
+					}
 					unset( $source['original_url'] );
 				}
 				unset( $source );
@@ -226,22 +278,27 @@ class OncologyNexus_Ask_Trends {
 		}
 	}
 
-	/** Retrieve plain text from X's oEmbed response, without exposing its scripts or links. */
-	private function post_preview( $url ) {
-		$key = 'onx_ask_x_preview_' . md5( $url );
+	private function preview_key( $url ) {
+		return 'onx_ask_x_preview_v2_' . md5( $url );
+	}
+
+	/** Retrieve previews in cron, outside the trends refresh and public requests. */
+	public function refresh_post_preview( $canonical, $url ) {
+		if ( ! $this->is_configured() || $this->x_post_url( $url ) !== $canonical ) { return; }
+		$key = $this->preview_key( $canonical );
 		$cached = get_transient( $key );
-		if ( is_array( $cached ) ) { return $cached; }
-		$preview = array( 'text' => '', 'author' => '' );
+		if ( is_array( $cached ) && 'pending' !== ( $cached['preview_status'] ?? '' ) ) { return; }
+		$preview = array( 'text' => '', 'author' => '', 'preview_status' => 'unavailable' );
 		$response = wp_safe_remote_get( add_query_arg( array( 'url' => $url, 'omit_script' => 'true' ), 'https://publish.twitter.com/oembed' ), array( 'timeout' => 8, 'redirection' => 0, 'limit_response_size' => 65536 ) );
 		if ( ! is_wp_error( $response ) && 200 === wp_remote_retrieve_response_code( $response ) ) {
 			$data = json_decode( wp_remote_retrieve_body( $response ), true );
 			if ( is_array( $data ) && isset( $data['html'] ) && is_string( $data['html'] ) && preg_match( '~<blockquote\b[^>]*>.*?<p\b[^>]*>(.*?)</p>~is', $data['html'], $match ) ) {
 				$preview['text'] = $this->plain_text( html_entity_decode( wp_strip_all_tags( $match[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 500 );
 				$preview['author'] = $this->plain_text( $data['author_name'] ?? '', 100 );
+				if ( '' !== $preview['text'] ) { $preview['preview_status'] = 'ready'; }
 			}
 		}
 		set_transient( $key, $preview, '' === $preview['text'] ? HOUR_IN_SECONDS : DAY_IN_SECONDS );
-		return $preview;
 	}
 
 	private function discover( $term = null ) {
@@ -283,7 +340,7 @@ class OncologyNexus_Ask_Trends {
 				'text' => array( 'format' => array( 'type' => 'json_schema', 'name' => 'oncology_trends', 'strict' => true, 'schema' => $schema ) ),
 			),
 			array( 'Authorization' => 'Bearer ' . $this->settings->api_key( 'grok' ) ),
-			90,
+			240,
 			0
 		);
 		if ( is_wp_error( $response ) ) {
@@ -292,7 +349,7 @@ class OncologyNexus_Ask_Trends {
 			$detail = $this->redact_error( $response );
 			return new WP_Error( 'onx_trends_provider', sprintf(
 				/* translators: %s: redacted provider error detail. */
-				__( 'Grok refresh failed: %s Check the saved key, selected model, X Search access and xAI quota.', 'onx-ask' ),
+				__( 'Grok refresh failed: %s Check the saved key, selected model, X Search access and xAI quota. For timeouts, also check server connectivity and execution limits.', 'onx-ask' ),
 				mb_substr( $detail, 0, 500 )
 			) );
 		}

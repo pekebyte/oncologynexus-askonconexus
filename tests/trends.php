@@ -30,8 +30,8 @@ function wp_schedule_event( $time, $interval, $hook ) {
 function wp_clear_scheduled_hook( $hook ) { $GLOBALS['scheduled'] = false; }
 function get_taxonomies( $args, $output ) { return array( (object) array( 'name' => 'category', 'rest_base' => 'categories' ) ); }
 function get_term( $id, $taxonomy ) { return 17 === $id && 'category' === $taxonomy ? (object) array( 'term_id' => 17, 'taxonomy' => 'category', 'name' => 'Lung cancer' ) : null; }
-function wp_next_scheduled( $hook, $args ) { return $GLOBALS['term_events'][ implode( ':', $args ) ] ?? false; }
-function wp_schedule_single_event( $time, $hook, $args ) { $GLOBALS['term_events'][ implode( ':', $args ) ] = $time; }
+function wp_next_scheduled( $hook, $args = array() ) { return $GLOBALS['term_events'][ implode( ':', $args ) ] ?? false; }
+function wp_schedule_single_event( $time, $hook, $args = array() ) { $GLOBALS['term_events'][ implode( ':', $args ) ] = $time; return true; }
 function add_query_arg( $args, $url ) { return $url . '?' . http_build_query( $args ); }
 function wp_safe_remote_get( $url, $args ) { $GLOBALS['preview_request'] = $url; return array( 'body' => json_encode( array( 'html' => '<blockquote><p>Real post text &amp; evidence</p></blockquote>', 'author_name' => 'Researcher' ) ) ); }
 function wp_remote_retrieve_response_code( $response ) { return 200; }
@@ -75,7 +75,7 @@ class OncologyNexus_Ask_HTTP {
 	public static $calls = 0;
 	public static $body;
 	public static function post_json( $url, $body, $headers, $timeout, $retries ) {
-		if ( 'https://api.x.ai/v1/responses' !== $url || 0 !== $retries ) { throw new RuntimeException( 'Unexpected provider request' ); }
+		if ( 'https://api.x.ai/v1/responses' !== $url || 240 !== $timeout || 0 !== $retries ) { throw new RuntimeException( 'Unexpected provider request' ); }
 		++self::$calls;
 		self::$body = $body;
 		return self::$response;
@@ -240,7 +240,15 @@ foreach ( array_keys( $transients ) as $key ) { if ( 0 === strpos( $key, 'onx_as
 $trends->refresh_term( 'category', 17 );
 check( false !== strpos( OncologyNexus_Ask_HTTP::$body['input'][1]['content'], 'Lung cancer' ), 'The term title scopes the provider request.' );
 check( 'ready' === $trends->feed( $term )['status'], 'Term results are cached separately.' );
+$source = $trends->feed( $term )['items'][0]['x_sources'][0];
+check( 'pending' === $source['preview_status'], 'A scheduled X preview is reported as pending.' );
+$trends->refresh_post_preview( $source['url'], $url1 );
+check( 'ready' === $trends->feed( $term )['items'][0]['x_sources'][0]['preview_status'], 'The completed preview is marked ready.' );
 check( 'Real post text & evidence' === $trends->feed( $term )['items'][0]['x_sources'][0]['text'], 'X previews contain plain text from the source response.' );
-check( false !== strpos( $GLOBALS['preview_request'], rawurlencode( $url2 ) ), 'The oEmbed request uses the original cited post URL, including its author.' );
+check( false !== strpos( $GLOBALS['preview_request'], rawurlencode( $url1 ) ), 'The oEmbed request uses the original cited post URL, including its author.' );
 check( ! isset( $trends->feed( $term )['items'][0]['x_sources'][0]['original_url'] ), 'The original URL is not exposed in the public feed.' );
+$calls = OncologyNexus_Ask_HTTP::$calls;
+check( 'queued' === $trends->queue_manual_refresh()['status'] && $calls === OncologyNexus_Ask_HTTP::$calls, 'Manual refresh queues without waiting for Grok.' );
+$trends->run_manual_refresh();
+check( 'ready' === $trends->manual_refresh_status()['status'], 'Manual refresh reports completion after the worker finishes.' );
 echo 'All trends checks passed.' . PHP_EOL;

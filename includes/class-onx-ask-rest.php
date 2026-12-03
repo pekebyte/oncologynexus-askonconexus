@@ -92,6 +92,11 @@ class OncologyNexus_Ask_REST {
 			'callback' => array( $this, 'handle_refresh_trends' ),
 			'permission_callback' => array( $this, 'can_manage' ),
 		) );
+		register_rest_route( 'oncologynexus/v1', '/ask/trends/refresh/status', array(
+			'methods' => 'GET',
+			'callback' => array( $this, 'handle_refresh_trends_status' ),
+			'permission_callback' => array( $this, 'can_manage' ),
+		) );
 		register_rest_route(
 			'oncologynexus/v1',
 			'/ask',
@@ -374,8 +379,14 @@ class OncologyNexus_Ask_REST {
 		return $response;
 	}
 
+	public function handle_refresh_trends_status() {
+		$response = rest_ensure_response( $this->trends->manual_refresh_status() );
+		$response->header( 'Cache-Control', 'no-store' );
+		return $response;
+	}
+
 	public function handle_refresh_trends() {
-		$result = $this->trends->refresh( true );
+		$result = $this->trends->queue_manual_refresh();
 		if ( is_wp_error( $result ) ) { return $this->error_response( $result ); }
 		return rest_ensure_response( $result );
 	}
