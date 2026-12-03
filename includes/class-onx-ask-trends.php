@@ -202,7 +202,8 @@ class OncologyNexus_Ask_Trends {
 			}
 			foreach ( $result as &$item ) {
 				foreach ( $item['x_sources'] as &$source ) {
-					$source = array_merge( $source, $this->post_preview( $source['url'] ) );
+					$source = array_merge( $source, $this->post_preview( $source['original_url'] ) );
+					unset( $source['original_url'] );
 				}
 				unset( $source );
 				$item['related_content'] = $this->related_content( $item['search_terms'] );
@@ -231,7 +232,7 @@ class OncologyNexus_Ask_Trends {
 		$cached = get_transient( $key );
 		if ( is_array( $cached ) ) { return $cached; }
 		$preview = array( 'text' => '', 'author' => '' );
-		$response = wp_safe_remote_get( add_query_arg( array( 'url' => $url, 'omit_script' => 'true' ), 'https://publish.twitter.com/oembed' ), array( 'timeout' => 3, 'redirection' => 0 ) );
+		$response = wp_safe_remote_get( add_query_arg( array( 'url' => $url, 'omit_script' => 'true' ), 'https://publish.twitter.com/oembed' ), array( 'timeout' => 8, 'redirection' => 0, 'limit_response_size' => 65536 ) );
 		if ( ! is_wp_error( $response ) && 200 === wp_remote_retrieve_response_code( $response ) ) {
 			$data = json_decode( wp_remote_retrieve_body( $response ), true );
 			if ( is_array( $data ) && isset( $data['html'] ) && is_string( $data['html'] ) && preg_match( '~<blockquote\b[^>]*>.*?<p\b[^>]*>(.*?)</p>~is', $data['html'], $match ) ) {
@@ -330,9 +331,11 @@ class OncologyNexus_Ask_Trends {
 		foreach ( array_slice( $data['items'], 0, 6 ) as $item ) {
 			if ( ! is_array( $item ) ) { continue; }
 			$sources = array();
-			foreach ( array_slice( (array) ( $item['x_sources'] ?? array() ), 0, 4 ) as $url ) {
-				$url = $this->x_post_url( $url );
-				if ( $url && isset( $citations[ $url ] ) ) { $sources[ $url ] = array( 'url' => $url ); }
+			foreach ( array_slice( (array) ( $item['x_sources'] ?? array() ), 0, 4 ) as $original_url ) {
+				$url = $this->x_post_url( $original_url );
+				if ( $url && isset( $citations[ $url ] ) && ! isset( $sources[ $url ] ) ) {
+					$sources[ $url ] = array( 'url' => $url, 'original_url' => $original_url );
+				}
 			}
 			$title = $this->plain_text( $item['title'] ?? '', 120 );
 			$summary = $this->plain_text( $item['summary'] ?? '', 420 );

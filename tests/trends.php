@@ -33,7 +33,7 @@ function get_term( $id, $taxonomy ) { return 17 === $id && 'category' === $taxon
 function wp_next_scheduled( $hook, $args ) { return $GLOBALS['term_events'][ implode( ':', $args ) ] ?? false; }
 function wp_schedule_single_event( $time, $hook, $args ) { $GLOBALS['term_events'][ implode( ':', $args ) ] = $time; }
 function add_query_arg( $args, $url ) { return $url . '?' . http_build_query( $args ); }
-function wp_safe_remote_get( $url, $args ) { return array( 'body' => json_encode( array( 'html' => '<blockquote><p>Real post text &amp; evidence</p></blockquote>', 'author_name' => 'Researcher' ) ) ); }
+function wp_safe_remote_get( $url, $args ) { $GLOBALS['preview_request'] = $url; return array( 'body' => json_encode( array( 'html' => '<blockquote><p>Real post text &amp; evidence</p></blockquote>', 'author_name' => 'Researcher' ) ) ); }
 function wp_remote_retrieve_response_code( $response ) { return 200; }
 function wp_remote_retrieve_body( $response ) { return $response['body']; }
 function sanitize_text_field( $text ) { return trim( strip_tags( $text ) ); }
@@ -236,8 +236,11 @@ check( null === $trends->resolve_term( 'private', '17' ) && null === $trends->re
 $calls = OncologyNexus_Ask_HTTP::$calls;
 check( 'refreshing' === $trends->term_feed( $term )['status'] && $calls === OncologyNexus_Ask_HTTP::$calls, 'A cold term feed queues work without a provider call.' );
 OncologyNexus_Ask_HTTP::$response = $provider;
+foreach ( array_keys( $transients ) as $key ) { if ( 0 === strpos( $key, 'onx_ask_x_preview_' ) ) { delete_transient( $key ); } }
 $trends->refresh_term( 'category', 17 );
 check( false !== strpos( OncologyNexus_Ask_HTTP::$body['input'][1]['content'], 'Lung cancer' ), 'The term title scopes the provider request.' );
 check( 'ready' === $trends->feed( $term )['status'], 'Term results are cached separately.' );
 check( 'Real post text & evidence' === $trends->feed( $term )['items'][0]['x_sources'][0]['text'], 'X previews contain plain text from the source response.' );
+check( false !== strpos( $GLOBALS['preview_request'], rawurlencode( $url2 ) ), 'The oEmbed request uses the original cited post URL, including its author.' );
+check( ! isset( $trends->feed( $term )['items'][0]['x_sources'][0]['original_url'] ), 'The original URL is not exposed in the public feed.' );
 echo 'All trends checks passed.' . PHP_EOL;
