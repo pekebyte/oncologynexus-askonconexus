@@ -346,7 +346,16 @@ class OncologyNexus_Ask_REST {
 	public function handle_trends( WP_REST_Request $request ) {
 		$origin = $this->security->check_origin( $request );
 		if ( is_wp_error( $origin ) ) { return $this->error_response( $origin ); }
-		$response = rest_ensure_response( $this->trends->feed() );
+		$taxonomy = $request->get_param( 'taxonomy' );
+		$term_id = $request->get_param( 'term_id' );
+		if ( null !== $taxonomy || null !== $term_id ) {
+			$term = $this->trends->resolve_term( $taxonomy, $term_id );
+			if ( ! $term ) { return new WP_Error( 'onx_invalid_trend_term', 'Invalid taxonomy term.', array( 'status' => 400 ) ); }
+			$feed = $this->trends->term_feed( $term );
+		} else {
+			$feed = $this->trends->feed();
+		}
+		$response = rest_ensure_response( $feed );
 		$response->header( 'Cache-Control', 'no-store' );
 		return $response;
 	}

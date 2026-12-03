@@ -41,6 +41,7 @@ function onx_ask_uninstall_site() {
 	wp_clear_scheduled_hook( 'onx_ask_index_batch' );
 	wp_clear_scheduled_hook( 'onx_ask_index_post' );
 	wp_clear_scheduled_hook( 'onx_ask_refresh_trends' );
+	delete_option( 'onx_ask_term_trends_queue' );
 
 	if ( ! $delete ) {
 		return;

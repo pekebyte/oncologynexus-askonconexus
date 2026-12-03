@@ -9,6 +9,7 @@ $options = array();
 $transients = array();
 $posts = array();
 $scheduled = false;
+$term_events = array();
 function add_action( ...$args ) {}
 function add_filter( ...$args ) {}
 function get_option( $key, $default = false ) { return $GLOBALS['options'][ $key ] ?? $default; }
@@ -27,6 +28,10 @@ function wp_schedule_event( $time, $interval, $hook ) {
 	$GLOBALS['scheduled'] = (object) array( 'timestamp' => $time, 'schedule' => $interval, 'interval' => $GLOBALS['trends']->refresh_interval() );
 }
 function wp_clear_scheduled_hook( $hook ) { $GLOBALS['scheduled'] = false; }
+function get_taxonomies( $args, $output ) { return array( (object) array( 'name' => 'category', 'rest_base' => 'categories' ) ); }
+function get_term( $id, $taxonomy ) { return 17 === $id && 'category' === $taxonomy ? (object) array( 'term_id' => 17, 'taxonomy' => 'category', 'name' => 'Lung cancer' ) : null; }
+function wp_next_scheduled( $hook, $args ) { return $GLOBALS['term_events'][ implode( ':', $args ) ] ?? false; }
+function wp_schedule_single_event( $time, $hook, $args ) { $GLOBALS['term_events'][ implode( ':', $args ) ] = $time; }
 function sanitize_text_field( $text ) { return trim( strip_tags( $text ) ); }
 function wp_strip_all_tags( $text ) { return strip_tags( $text ); }
 function get_post( $id ) { return $GLOBALS['posts'][ $id ] ?? null; }
@@ -220,4 +225,14 @@ delete_option( OncologyNexus_Ask_Trends::LOCK );
 $settings->enabled = false;
 $trends->ensure_schedule();
 check( false === $scheduled && 'unavailable' === $trends->feed()['status'], 'Disabling the assistant cancels trends and hides the feed.' );
+$settings->enabled = true;
+$term = $trends->resolve_term( 'categories', '17' );
+check( $term && 'Lung cancer' === $term->name, 'Public REST taxonomy resolves to the authoritative term.' );
+check( null === $trends->resolve_term( 'private', '17' ) && null === $trends->resolve_term( 'categories', '18' ), 'Unknown taxonomies and terms are rejected.' );
+$calls = OncologyNexus_Ask_HTTP::$calls;
+check( 'refreshing' === $trends->term_feed( $term )['status'] && $calls === OncologyNexus_Ask_HTTP::$calls, 'A cold term feed queues work without a provider call.' );
+OncologyNexus_Ask_HTTP::$response = $provider;
+$trends->refresh_term( 'category', 17 );
+check( false !== strpos( OncologyNexus_Ask_HTTP::$body['input'][1]['content'], 'Lung cancer' ), 'The term title scopes the provider request.' );
+check( 'ready' === $trends->feed( $term )['status'], 'Term results are cached separately.' );
 echo 'All trends checks passed.' . PHP_EOL;
