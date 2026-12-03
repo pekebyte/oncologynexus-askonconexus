@@ -33,11 +33,13 @@ function get_term( $id, $taxonomy ) { return 17 === $id && 'category' === $taxon
 function wp_next_scheduled( $hook, $args = array() ) { return $GLOBALS['term_events'][ implode( ':', $args ) ] ?? false; }
 function wp_schedule_single_event( $time, $hook, $args = array() ) { $GLOBALS['term_events'][ implode( ':', $args ) ] = $time; return true; }
 function add_query_arg( $args, $url ) { return $url . '?' . http_build_query( $args ); }
-function wp_safe_remote_get( $url, $args ) { $GLOBALS['preview_request'] = $url; return array( 'body' => json_encode( array( 'html' => '<blockquote><p>Real post text &amp; evidence</p></blockquote>', 'author_name' => 'Researcher' ) ) ); }
+function wp_safe_remote_get( $url, $args ) { if ( 0 !== strpos( $url, 'https://publish.x.com/oembed?' ) ) { throw new RuntimeException( 'X previews must use the current oEmbed endpoint.' ); } $GLOBALS['preview_request'] = $url; return array( 'body' => json_encode( array( 'html' => '<blockquote><p>Real post text &amp; evidence</p></blockquote>', 'author_name' => 'Researcher' ) ) ); }
 function wp_remote_retrieve_response_code( $response ) { return 200; }
 function wp_remote_retrieve_body( $response ) { return $response['body']; }
 function sanitize_text_field( $text ) { return trim( strip_tags( $text ) ); }
 function wp_strip_all_tags( $text ) { return strip_tags( $text ); }
+function get_the_post_thumbnail_url( $id, $size ) { return 'https://site.test/image.jpg'; }
+function esc_url_raw( $url, $protocols ) { return $url; }
 function get_post( $id ) { return $GLOBALS['posts'][ $id ] ?? null; }
 function __( $text, $domain ) { return $text; }
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
@@ -167,6 +169,7 @@ foreach ( array( 1, 2, 3, 4 ) as $id ) {
 	$posts[ $id ] = (object) array( 'post_status' => 4 === $id ? 'draft' : 'publish', 'post_type' => 'post', 'post_password' => '' );
 	$retriever->chunks[] = array( 'post_id' => $id, 'title' => 2 === $id ? 'General oncology news' : 'KRAS G12C coverage', 'content' => 'Site editorial content', 'path' => '/post-' . $id . '/', 'url' => 'https://site.test/post-' . $id . '/', 'post_type' => 'post' );
 }
+$posts[1]->post_excerpt = '<p>New &amp; useful coverage</p>';
 OncologyNexus_Ask_HTTP::$response = $provider;
 $result = $trends->refresh();
 check( ! is_wp_error( $result ) && count( $result['items'] ) === 1, 'Successful refresh stores a public feed.' );
@@ -181,6 +184,7 @@ check( abs( $scheduled->timestamp - ( time() + 20 * MINUTE_IN_SECONDS ) ) <= 1, 
 $settings->minutes = null;
 check( true === $trends->feed()['stale'], 'The same cached data is stale at the default sixty-minute interval.' );
 check( array_column( $result['items'][0]['related_content'], 'post_id' ) === array( 1 ), 'Only specific, public, nonexcluded site matches are linked.' );
+check( 'New & useful coverage' === $result['items'][0]['related_content'][0]['excerpt'] && 'https://site.test/image.jpg' === $result['items'][0]['related_content'][0]['thumbnail'], 'Related public posts include a plain-text excerpt and thumbnail.' );
 check( OncologyNexus_Ask_HTTP::$body['tools'][0]['type'] === 'x_search', 'Grok is called with actual X Search enabled.' );
 check( OncologyNexus_Ask_HTTP::$body['tools'][0]['to_date'] === gmdate( 'Y-m-d', time() + DAY_IN_SECONDS ), 'Exclusive date end includes today.' );
 $calls = OncologyNexus_Ask_HTTP::$calls;
@@ -245,6 +249,7 @@ check( 'pending' === $source['preview_status'], 'A scheduled X preview is report
 $trends->refresh_post_preview( $source['url'], $url1 );
 check( 'ready' === $trends->feed( $term )['items'][0]['x_sources'][0]['preview_status'], 'The completed preview is marked ready.' );
 check( 'Real post text & evidence' === $trends->feed( $term )['items'][0]['x_sources'][0]['text'], 'X previews contain plain text from the source response.' );
+check( 0 === strpos( $GLOBALS['preview_request'], 'https://publish.x.com/oembed?' ), 'X previews use the current oEmbed endpoint without relying on redirects.' );
 check( false !== strpos( $GLOBALS['preview_request'], rawurlencode( $url1 ) ), 'The oEmbed request uses the original cited post URL, including its author.' );
 check( ! isset( $trends->feed( $term )['items'][0]['x_sources'][0]['original_url'] ), 'The original URL is not exposed in the public feed.' );
 $calls = OncologyNexus_Ask_HTTP::$calls;

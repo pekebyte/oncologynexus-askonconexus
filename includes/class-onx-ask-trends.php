@@ -170,6 +170,13 @@ class OncologyNexus_Ask_Trends {
 			$item['related_content'] = array_values( array_filter( $item['related_content'], function ( $source ) {
 				return $this->is_public_source( $source['post_id'] );
 			} ) );
+			foreach ( $item['related_content'] as &$source ) {
+				$post = get_post( $source['post_id'] );
+				$source['excerpt'] = $this->plain_text( html_entity_decode( wp_strip_all_tags( $post->post_excerpt ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 200 );
+				$thumbnail = get_the_post_thumbnail_url( $source['post_id'], 'thumbnail' );
+				$source['thumbnail'] = $thumbnail ? esc_url_raw( $thumbnail, array( 'http', 'https' ) ) : '';
+			}
+			unset( $source );
 		}
 		unset( $item );
 		return $cached;
@@ -279,7 +286,7 @@ class OncologyNexus_Ask_Trends {
 	}
 
 	private function preview_key( $url ) {
-		return 'onx_ask_x_preview_v2_' . md5( $url );
+		return 'onx_ask_x_preview_v3_' . md5( $url );
 	}
 
 	/** Retrieve previews in cron, outside the trends refresh and public requests. */
@@ -289,7 +296,7 @@ class OncologyNexus_Ask_Trends {
 		$cached = get_transient( $key );
 		if ( is_array( $cached ) && 'pending' !== ( $cached['preview_status'] ?? '' ) ) { return; }
 		$preview = array( 'text' => '', 'author' => '', 'preview_status' => 'unavailable' );
-		$response = wp_safe_remote_get( add_query_arg( array( 'url' => $url, 'omit_script' => 'true' ), 'https://publish.twitter.com/oembed' ), array( 'timeout' => 8, 'redirection' => 0, 'limit_response_size' => 65536 ) );
+		$response = wp_safe_remote_get( add_query_arg( array( 'url' => $url, 'omit_script' => 'true' ), 'https://publish.x.com/oembed' ), array( 'timeout' => 8, 'redirection' => 0, 'limit_response_size' => 65536 ) );
 		if ( ! is_wp_error( $response ) && 200 === wp_remote_retrieve_response_code( $response ) ) {
 			$data = json_decode( wp_remote_retrieve_body( $response ), true );
 			if ( is_array( $data ) && isset( $data['html'] ) && is_string( $data['html'] ) && preg_match( '~<blockquote\b[^>]*>.*?<p\b[^>]*>(.*?)</p>~is', $data['html'], $match ) ) {
