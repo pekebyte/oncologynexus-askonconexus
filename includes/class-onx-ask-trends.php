@@ -201,6 +201,10 @@ class OncologyNexus_Ask_Trends {
 				return $result;
 			}
 			foreach ( $result as &$item ) {
+				foreach ( $item['x_sources'] as &$source ) {
+					$source = array_merge( $source, $this->post_preview( $source['url'] ) );
+				}
+				unset( $source );
 				$item['related_content'] = $this->related_content( $item['search_terms'] );
 				unset( $item['search_terms'] );
 			}
@@ -219,6 +223,24 @@ class OncologyNexus_Ask_Trends {
 		} finally {
 			delete_option( self::LOCK );
 		}
+	}
+
+	/** Retrieve plain text from X's oEmbed response, without exposing its scripts or links. */
+	private function post_preview( $url ) {
+		$key = 'onx_ask_x_preview_' . md5( $url );
+		$cached = get_transient( $key );
+		if ( is_array( $cached ) ) { return $cached; }
+		$preview = array( 'text' => '', 'author' => '' );
+		$response = wp_safe_remote_get( add_query_arg( array( 'url' => $url, 'omit_script' => 'true' ), 'https://publish.twitter.com/oembed' ), array( 'timeout' => 3, 'redirection' => 0 ) );
+		if ( ! is_wp_error( $response ) && 200 === wp_remote_retrieve_response_code( $response ) ) {
+			$data = json_decode( wp_remote_retrieve_body( $response ), true );
+			if ( is_array( $data ) && isset( $data['html'] ) && is_string( $data['html'] ) && preg_match( '~<blockquote\b[^>]*>.*?<p\b[^>]*>(.*?)</p>~is', $data['html'], $match ) ) {
+				$preview['text'] = $this->plain_text( html_entity_decode( wp_strip_all_tags( $match[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), 500 );
+				$preview['author'] = $this->plain_text( $data['author_name'] ?? '', 100 );
+			}
+		}
+		set_transient( $key, $preview, '' === $preview['text'] ? HOUR_IN_SECONDS : DAY_IN_SECONDS );
+		return $preview;
 	}
 
 	private function discover( $term = null ) {

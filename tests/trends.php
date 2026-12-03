@@ -32,6 +32,10 @@ function get_taxonomies( $args, $output ) { return array( (object) array( 'name'
 function get_term( $id, $taxonomy ) { return 17 === $id && 'category' === $taxonomy ? (object) array( 'term_id' => 17, 'taxonomy' => 'category', 'name' => 'Lung cancer' ) : null; }
 function wp_next_scheduled( $hook, $args ) { return $GLOBALS['term_events'][ implode( ':', $args ) ] ?? false; }
 function wp_schedule_single_event( $time, $hook, $args ) { $GLOBALS['term_events'][ implode( ':', $args ) ] = $time; }
+function add_query_arg( $args, $url ) { return $url . '?' . http_build_query( $args ); }
+function wp_safe_remote_get( $url, $args ) { return array( 'body' => json_encode( array( 'html' => '<blockquote><p>Real post text &amp; evidence</p></blockquote>', 'author_name' => 'Researcher' ) ) ); }
+function wp_remote_retrieve_response_code( $response ) { return 200; }
+function wp_remote_retrieve_body( $response ) { return $response['body']; }
 function sanitize_text_field( $text ) { return trim( strip_tags( $text ) ); }
 function wp_strip_all_tags( $text ) { return strip_tags( $text ); }
 function get_post( $id ) { return $GLOBALS['posts'][ $id ] ?? null; }
@@ -235,4 +239,5 @@ OncologyNexus_Ask_HTTP::$response = $provider;
 $trends->refresh_term( 'category', 17 );
 check( false !== strpos( OncologyNexus_Ask_HTTP::$body['input'][1]['content'], 'Lung cancer' ), 'The term title scopes the provider request.' );
 check( 'ready' === $trends->feed( $term )['status'], 'Term results are cached separately.' );
+check( 'Real post text & evidence' === $trends->feed( $term )['items'][0]['x_sources'][0]['text'], 'X previews contain plain text from the source response.' );
 echo 'All trends checks passed.' . PHP_EOL;
