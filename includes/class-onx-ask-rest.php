@@ -285,39 +285,55 @@ class OncologyNexus_Ask_REST {
 		}
 		$session_id = (string) $request->get_param( 'ask_session_id' );
 		$session_key = '' !== $session_id ? 'onx_ask_s_' . hash( 'sha256', $this->security->ip_hash() . '|' . $session_id . '|' . $post_id ) : '';
-		$session = $session_key ? get_transient( $session_key ) : false;
-		$session = is_array( $session ) ? $session : array( 'history' => array(), 'turns' => 0 );
-		if ( $session_key && $session['turns'] >= 10 ) {
-			return $this->error_response( new WP_Error( 'onx_ask_session_limit', 'Please start a new chat to ask more questions.', array( 'status' => 429 ) ) );
+		if ( ! current_user_can( 'manage_options' ) && ! $session_key ) {
+			return $this->error_response( new WP_Error( 'onx_ask_session_required', 'A chat session is required.', array( 'status' => 400 ) ) );
 		}
-
-		$result = $this->service->ask(
-			array(
-				'question'     => $request->get_param( 'question' ),
-				'conversation' => $session_key ? $session['history'] : $request->get_param( 'conversation' ),
-				'current_post_id' => $post_id,
-				'post_types'   => $request->get_param( 'post_types' ),
-				'session_id'   => $request->get_param( 'session_id' ),
-			)
-		);
-
-		if ( is_wp_error( $result ) ) {
-			return $this->error_response( $result );
+		global $wpdb;
+		$lock = $session_key ? 'onx_' . substr( hash( 'sha256', $session_key ), 0, 48 ) : '';
+		if ( $lock && '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock, 1 ) ) ) {
+			return $this->error_response( new WP_Error( 'onx_ask_busy', 'A question is already being processed in this chat.', array( 'status' => 429 ) ) );
 		}
+		try {
+			$session = $session_key ? get_transient( $session_key ) : false;
+			$session = is_array( $session ) ? $session : array( 'history' => array(), 'turns' => 0 );
+			$registered = onx_ask()->accounts->authenticated( $request->get_param( 'account_token' ) );
+			if ( ! $registered && ! current_user_can( 'manage_options' ) && $session['turns'] >= 3 ) {
+				return $this->error_response( new WP_Error( 'onx_ask_registration_required', 'Register to continue asking questions.', array( 'status' => 403 ) ) );
+			}
+			if ( $session_key && $session['turns'] >= 10 ) {
+				return $this->error_response( new WP_Error( 'onx_ask_session_limit', 'Please start a new chat to ask more questions.', array( 'status' => 429 ) ) );
+			}
 
-		if ( $session_key && isset( $result['answer'] ) ) {
-			$session['history'][] = array( 'role' => 'user', 'content' => $request->get_param( 'question' ) );
-			$session['history'][] = array( 'role' => 'assistant', 'content' => $result['answer'] );
-			$session['history'] = $this->security->sanitize_history( $session['history'] );
-			++$session['turns'];
-			set_transient( $session_key, $session, 20 * MINUTE_IN_SECONDS );
+			$result = $this->service->ask(
+				array(
+					'question'     => $request->get_param( 'question' ),
+					'conversation' => $session_key ? $session['history'] : $request->get_param( 'conversation' ),
+					'current_post_id' => $post_id,
+					'post_types'   => $request->get_param( 'post_types' ),
+					'session_id'   => $request->get_param( 'session_id' ),
+				)
+			);
+
+			if ( is_wp_error( $result ) ) {
+				return $this->error_response( $result );
+			}
+
+			if ( $session_key && isset( $result['answer'] ) ) {
+				$session['history'][] = array( 'role' => 'user', 'content' => $request->get_param( 'question' ) );
+				$session['history'][] = array( 'role' => 'assistant', 'content' => $result['answer'] );
+				$session['history'] = $this->security->sanitize_history( $session['history'] );
+				++$session['turns'];
+				set_transient( $session_key, $session, 20 * MINUTE_IN_SECONDS );
+			}
+
+			$response = rest_ensure_response( $result );
+			$response->header( 'Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0' );
+			$response->header( 'X-Robots-Tag', 'noindex' );
+
+			return $response;
+		} finally {
+			if ( $lock ) { $wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) ); }
 		}
-
-		$response = rest_ensure_response( $result );
-		$response->header( 'Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0' );
-		$response->header( 'X-Robots-Tag', 'noindex' );
-
-		return $response;
 	}
 
 	/**

@@ -1,0 +1,43 @@
+<?php
+/** Standalone checks: php tests/accounts.php */
+define( 'ABSPATH', __DIR__ );
+define( 'MINUTE_IN_SECONDS', 60 );
+define( 'DAY_IN_SECONDS', 86400 );
+$options = $transients = array();
+function add_action( ...$args ) {}
+function add_option( $key, $value, ...$args ) { if ( isset( $GLOBALS['options'][$key] ) ) return false; $GLOBALS['options'][$key] = $value; return true; }
+function get_option( $key ) { return $GLOBALS['options'][$key] ?? false; }
+function delete_option( $key ) { if ( ! isset( $GLOBALS['options'][$key] ) ) return false; unset( $GLOBALS['options'][$key] ); return true; }
+function set_transient( $key, $value, $ttl ) { $GLOBALS['transients'][$key] = $value; }
+function get_transient( $key ) { return $GLOBALS['transients'][$key] ?? false; }
+function wp_schedule_single_event( ...$args ) { return true; }
+function sanitize_text_field( $value ) { return trim( strip_tags( $value ) ); }
+function sanitize_email( $value ) { return filter_var( $value, FILTER_SANITIZE_EMAIL ); }
+function is_email( $value ) { return filter_var( $value, FILTER_VALIDATE_EMAIL ); }
+function wp_salt( $key ) { return 'test-salt'; }
+function wp_mail( $email, $subject, $body ) { $GLOBALS['mail'] = $body; return true; }
+function is_wp_error( $value ) { return $value instanceof WP_Error; }
+function rest_ensure_response( $value ) { return new WP_REST_Response( $value ); }
+class WP_Error { public $code; function __construct( $code, ...$args ) { $this->code = $code; } }
+class WP_REST_Request { private $params; function __construct( $params ) { $this->params = $params; } function get_param( $key ) { return $this->params[$key] ?? null; } }
+class WP_REST_Response { public $data; function __construct( $data ) { $this->data = $data; } function header( ...$args ) {} }
+class FakeSecurity { function check_origin( $request ) { return true; } function ip_hash() { return 'test-ip'; } }
+require __DIR__ . '/../includes/class-onx-ask-accounts.php';
+function check_account( $condition, $message ) { if ( ! $condition ) throw new RuntimeException( $message ); echo "PASS: $message\n"; }
+$accounts = new OncologyNexus_Ask_Accounts( new FakeSecurity() );
+check_account( is_wp_error( $accounts->send_link( new WP_REST_Request( array( 'name' => '', 'email' => 'bad' ) ) ) ), 'Invalid registration is rejected.' );
+$result = $accounts->send_link( new WP_REST_Request( array( 'name' => 'Jane', 'email' => 'jane@example.com' ) ) );
+check_account( ! is_wp_error( $result ) && preg_match( '/#onx-ask-login=([a-f0-9]{64})/', $GLOBALS['mail'], $match ), 'Sign-in email contains a one-time link.' );
+$result = $accounts->verify( new WP_REST_Request( array( 'token' => $match[1] ) ) );
+check_account( ! is_wp_error( $result ) && $accounts->authenticated( $result->data['token'] ), 'A verified link creates an independent account session.' );
+check_account( is_wp_error( $accounts->verify( new WP_REST_Request( array( 'token' => $match[1] ) ) ) ), 'A sign-in link cannot be used twice.' );
+check_account( ! $accounts->authenticated( str_repeat( 'a', 64 ) ), 'Unknown session tokens are rejected.' );
+unset( $transients['onx_ask_mail_test-ip'] );
+unset( $GLOBALS['mail'] );
+$result = $accounts->send_link( new WP_REST_Request( array( 'mode' => 'signin', 'email' => 'unknown@example.com' ) ) );
+check_account( ! is_wp_error( $result ) && ! isset( $GLOBALS['mail'] ), 'Unknown emails receive a generic response and do not create an account.' );
+unset( $transients['onx_ask_mail_test-ip'] );
+$result = $accounts->send_link( new WP_REST_Request( array( 'mode' => 'signin', 'email' => 'jane@example.com' ) ) );
+check_account( ! is_wp_error( $result ) && preg_match( '/#onx-ask-login=([a-f0-9]{64})/', $GLOBALS['mail'], $match ), 'An existing user can request a link with email only.' );
+$result = $accounts->verify( new WP_REST_Request( array( 'token' => $match[1] ) ) );
+check_account( ! is_wp_error( $result ) && $accounts->authenticated( $result->data['token'] ), 'The email-only sign-in link creates a session.' );
