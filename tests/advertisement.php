@@ -31,14 +31,18 @@ $snippet = '<script async src="https://pagead2.googlesyndication.com/pagead/js/a
 	. '<script>(adsbygoogle = window.adsbygoogle || []).push({});</script>';
 $input = $settings->defaults();
 $input['ad_code'] = $snippet;
+$input['leaderboard_ad_code'] = '<div>Leaderboard</div>';
 $input['grok_api_key'] = 'private-test-secret';
 $settings->update( $settings->sanitize( $input ) );
 check( $snippet === $settings->get( 'ad_code' ), 'Authorized saves preserve complete AdSense scripts, attributes and newlines.' );
 check( array( 'code' => $snippet ) === $settings->advertisement(), 'The public payload contains only the advertising snippet, never provider credentials.' );
+check( array( 'code' => '<div>Leaderboard</div>' ) === $settings->advertisement( 'leaderboard' ), 'The fixed banner has independent configuration.' );
 $can_edit_scripts = false;
 $input['ad_code'] = '<script>unauthorizedChange()</script>';
+$input['leaderboard_ad_code'] = '<script>unauthorizedChange()</script>';
 $settings->update( $settings->sanitize( $input ) );
 check( $snippet === $settings->get( 'ad_code' ) && in_array( 'onx_ask_ad_permission', $errors, true ), 'Accounts without script permission cannot replace the saved code.' );
+check( '<div>Leaderboard</div>' === $settings->get( 'leaderboard_ad_code' ), 'Accounts without script permission cannot replace the fixed banner.' );
 unset( $input['ad_code'] );
 $settings->update( $settings->sanitize( $input ) );
 check( $snippet === $settings->get( 'ad_code' ), 'A settings save without the field preserves the existing code.' );

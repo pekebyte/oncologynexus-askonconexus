@@ -368,7 +368,7 @@ class OncologyNexus_Ask_REST {
 	public function handle_advertisement( WP_REST_Request $request ) {
 		$origin = $this->security->check_origin( $request );
 		if ( is_wp_error( $origin ) ) { return $this->error_response( $origin ); }
-		$response = rest_ensure_response( $this->settings->advertisement() );
+		$response = rest_ensure_response( $this->settings->advertisement( 'leaderboard' === $request->get_param( 'placement' ) ? 'leaderboard' : 'chat' ) );
 		$response->header( 'Cache-Control', 'no-store' );
 		return $response;
 	}

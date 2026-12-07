@@ -37,6 +37,7 @@ class OncologyNexus_Ask_Settings {
 			'suggested_questions'     => "What are the latest advances in KRAS G12C inhibitors?\nWhich articles cover PD-L1 testing in NSCLC?\nSummarize recent conference highlights on CAR-T therapy.",
 			'system_prompt'           => '',
 			'ad_code'                 => '',
+			'leaderboard_ad_code'     => '',
 
 			// Chat provider.
 			'chat_provider'           => 'openai',
@@ -145,8 +146,9 @@ class OncologyNexus_Ask_Settings {
 	}
 
 	/** Advertising is separate from questions, model prompts and provider keys. */
-	public function advertisement() {
-		return array( 'code' => $this->is_enabled() ? (string) $this->get( 'ad_code', '' ) : '' );
+	public function advertisement( $placement = 'chat' ) {
+		$key = 'leaderboard' === $placement ? 'leaderboard_ad_code' : 'ad_code';
+		return array( 'code' => $this->is_enabled() ? (string) $this->get( $key, '' ) : '' );
 	}
 
 	/**
@@ -401,12 +403,14 @@ class OncologyNexus_Ask_Settings {
 		}
 
 		$out = $current;
-		if ( isset( $input['ad_code'] ) && is_string( $input['ad_code'] ) && $input['ad_code'] !== (string) $current['ad_code'] ) {
-			if ( current_user_can( 'unfiltered_html' ) ) {
-				// Preserve the complete AdSense snippet, including <ins> and scripts.
-				$out['ad_code'] = trim( $input['ad_code'] );
-			} else {
-				add_settings_error( ONX_ASK_OPTION, 'onx_ask_ad_permission', __( 'Your account cannot change advertising scripts. The previous ad code was kept.', 'onx-ask' ) );
+		foreach ( array( 'ad_code', 'leaderboard_ad_code' ) as $ad_key ) {
+			if ( isset( $input[ $ad_key ] ) && is_string( $input[ $ad_key ] ) && $input[ $ad_key ] !== (string) $current[ $ad_key ] ) {
+				if ( current_user_can( 'unfiltered_html' ) ) {
+					// Preserve the complete ad snippet, including scripts.
+					$out[ $ad_key ] = trim( $input[ $ad_key ] );
+				} else {
+					add_settings_error( ONX_ASK_OPTION, 'onx_ask_ad_permission', __( 'Your account cannot change advertising scripts. The previous ad code was kept.', 'onx-ask' ) );
+				}
 			}
 		}
 

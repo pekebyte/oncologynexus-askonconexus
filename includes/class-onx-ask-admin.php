@@ -338,6 +338,11 @@ class OncologyNexus_Ask_Admin {
 			<div class="onx-ask-card">
 				<h2><span class="dashicons dashicons-megaphone"></span> <?php esc_html_e( 'Chat advertising — AdSense', 'onx-ask' ); ?></h2>
 				<div class="onx-ask-field">
+					<label for="onx-leaderboard-ad-code"><?php esc_html_e( 'Fixed 728 × 90 banner code', 'onx-ask' ); ?></label>
+					<textarea id="onx-leaderboard-ad-code" name="<?php echo esc_attr( $this->field_name( 'leaderboard_ad_code' ) ); ?>" rows="9" class="large-text code" spellcheck="false" <?php disabled( ! current_user_can( 'unfiltered_html' ) ); ?>><?php echo esc_textarea( (string) $this->settings->get( 'leaderboard_ad_code', '' ) ); ?></textarea>
+					<p class="description"><?php esc_html_e( 'Paste the complete 728 × 90 banner code. It stays above the chat on screens wide enough to display it. Leave empty to hide it.', 'onx-ask' ); ?></p>
+				</div>
+				<div class="onx-ask-field">
 					<label for="onx-ad-code"><?php esc_html_e( 'Advertising code', 'onx-ask' ); ?></label>
 					<textarea id="onx-ad-code" name="<?php echo esc_attr( $this->field_name( 'ad_code' ) ); ?>" rows="9" class="large-text code" spellcheck="false" <?php disabled( ! current_user_can( 'unfiltered_html' ) ); ?>><?php echo esc_textarea( (string) $this->settings->get( 'ad_code', '' ) ); ?></textarea>
 					<p class="description"><?php esc_html_e( 'Paste the same complete AdSense ad-unit snippet used elsewhere on the site, including the <ins> tag and initialization script. A responsive display unit fits the chat width. One advertisement appears below the first completed response in each conversation, never on the welcome screen or while generating a response. Leave this empty to disable it.', 'onx-ask' ); ?></p>
