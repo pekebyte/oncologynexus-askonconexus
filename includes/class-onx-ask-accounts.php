@@ -14,6 +14,7 @@ class OncologyNexus_Ask_Accounts {
 	}
 	public function routes() {
 		register_rest_route( 'oncologynexus/v1', '/ask/account/link', array( 'methods' => 'POST', 'callback' => array( $this, 'send_link' ), 'permission_callback' => '__return_true' ) );
+		register_rest_route( 'oncologynexus/v1', '/ask/account/profile', array( 'methods' => 'POST', 'callback' => array( $this, 'profile' ), 'permission_callback' => '__return_true' ) );
 		register_rest_route( 'oncologynexus/v1', '/ask/account/verify', array( 'methods' => 'POST', 'callback' => array( $this, 'verify' ), 'permission_callback' => '__return_true' ) );
 	}
 	private function token_key( $prefix, $token ) { return $prefix . hash( 'sha256', $token ); }
@@ -44,15 +45,49 @@ class OncologyNexus_Ask_Accounts {
 		$key = $this->token_key( 'onx_ask_login_', $token );
 		add_option( $key, array( 'email' => $email, 'name' => $name, 'expires' => time() + 15 * MINUTE_IN_SECONDS ), '', false );
 		wp_schedule_single_event( time() + 16 * MINUTE_IN_SECONDS, 'onx_ask_expire_login', array( $key ) );
-		// Use a fixed trusted frontend destination; never redirect to request-supplied URLs.
-		$url = 'https://oncologynexus.com/#onx-ask-login=' . $token;
-		$sent = wp_mail( $email, 'Your OncoNexus sign-in link', "Hello {$name},\n\nUse this link within 15 minutes to sign in to Ask OncoNexus:\n\n{$url}\n\nIf you did not request this link, you can ignore this email." );
+		// Only these frontend origins may receive a login token, regardless of CORS settings.
+		$origin = rtrim( (string) $request->get_header( 'origin' ), '/' );
+		$origins = array( 'https://oncologynexus.com', 'https://develop.oncologynexus.com' );
+		if ( ! in_array( $origin, $origins, true ) ) { $origin = 'https://oncologynexus.com'; }
+		$url = $origin . '/ask/profile/#onx-ask-login=' . $token;
+		$safe_name = esc_html( $name );
+		$safe_url = esc_url( $url );
+		$body = '<!doctype html><html><body style="margin:0;padding:0;background:#f2f6f5;font-family:Arial,Helvetica,sans-serif;color:#172d2b">'
+			. '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f2f6f5"><tr><td align="center" style="padding:40px 16px">'
+			. '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border:1px solid #dce8e5;border-radius:12px"><tr><td style="padding:36px 32px">'
+			. '<p style="margin:0;color:#356a65;font-size:12px;font-weight:bold;letter-spacing:2px;text-transform:uppercase">OncoNexus · OncoIntelligence AI</p>'
+			. '<h1 style="margin:24px 0 16px;font-family:Georgia,serif;font-size:30px;line-height:1.2;color:#123e3a">Your sign-in link</h1>'
+			. '<p style="font-size:16px;line-height:1.6">Hello ' . $safe_name . ',</p><p style="font-size:16px;line-height:1.6">Use the secure link below to access your account and continue exploring OncoIntelligence AI.</p>'
+			. '<table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="#0f4a46" style="border-radius:8px"><a href="' . $safe_url . '" style="display:inline-block;padding:15px 24px;color:#ffffff;text-decoration:none;font-weight:bold">Sign in to your account</a></td></tr></table>'
+			. '<p style="margin:24px 0 0;font-size:14px;line-height:1.6;color:#536663">This link expires in 15 minutes and can be used once. If you did not request it, you can ignore this email.</p>'
+			. '<p style="margin:20px 0 0;font-size:13px;line-height:1.6;color:#536663;word-break:break-all">If the button does not work, copy this link into your browser:<br><a href="' . $safe_url . '" style="color:#0f4a46">' . $safe_url . '</a></p>'
+			. '</td></tr></table><p style="font-size:12px;color:#71817e">OncoNexus</p></td></tr></table></body></html>';
+		$sent = wp_mail( $email, 'Your OncoNexus sign-in link', $body, array( 'Content-Type: text/html; charset=UTF-8' ) );
 		if ( ! $sent ) {
 			delete_option( $key );
 			if ( 'register' === $mode ) { return new WP_Error( 'onx_account_mail', 'Unable to send the sign-in link. Please try again later.', array( 'status' => 503 ) ); }
 		}
 		return rest_ensure_response( array( 'sent' => true ) );
 	}
+	public function profile( WP_REST_Request $request ) {
+		$origin = $this->security->check_origin( $request );
+		if ( is_wp_error( $origin ) ) { return $origin; }
+		$token = $request->get_param( 'token' );
+		if ( ! is_string( $token ) || ! preg_match( '/^[a-f0-9]{64}$/', $token ) ) { return new WP_Error( 'onx_account_auth', 'Please sign in again.', array( 'status' => 401 ) ); }
+		$key = get_transient( $this->token_key( 'onx_ask_auth_', $token ) );
+		$account = $key ? get_option( $key ) : false;
+		if ( ! is_array( $account ) ) { return new WP_Error( 'onx_account_auth', 'Please sign in again.', array( 'status' => 401 ) ); }
+		if ( null !== $request->get_param( 'name' ) ) {
+			$name = sanitize_text_field( (string) $request->get_param( 'name' ) );
+			if ( '' === $name || strlen( $name ) > 160 ) { return new WP_Error( 'onx_account_invalid', 'Enter a valid name.', array( 'status' => 400 ) ); }
+			$account['name'] = $name;
+			update_option( $key, $account, false );
+		}
+		$response = rest_ensure_response( array( 'name' => $account['name'], 'email' => $account['email'] ) );
+		$response->header( 'Cache-Control', 'no-store' );
+		return $response;
+	}
+
 	public function verify( WP_REST_Request $request ) {
 		$origin = $this->security->check_origin( $request );
 		if ( is_wp_error( $origin ) ) { return $origin; }
