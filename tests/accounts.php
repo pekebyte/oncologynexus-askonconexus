@@ -1,6 +1,7 @@
 <?php
 /** Standalone checks: php tests/accounts.php */
 define( 'ABSPATH', __DIR__ );
+define( 'ONX_ASK_URL', 'https://example.com/wp-content/plugins/oncologynexus-askonconexus/' );
 define( 'MINUTE_IN_SECONDS', 60 );
 define( 'DAY_IN_SECONDS', 86400 );
 $options = $transients = array();
@@ -31,6 +32,7 @@ $accounts = new OncologyNexus_Ask_Accounts( new FakeSecurity() );
 check_account( is_wp_error( $accounts->send_link( new WP_REST_Request( array( 'name' => '', 'email' => 'bad' ) ) ) ), 'Invalid registration is rejected.' );
 $result = $accounts->send_link( new WP_REST_Request( array( 'name' => 'Jane', 'email' => 'jane@example.com', 'origin' => 'https://develop.oncologynexus.com' ) ) );
 check_account( ! is_wp_error( $result ) && preg_match( '/#onx-ask-login=([a-f0-9]{64})/', $GLOBALS['mail'], $match ), 'Sign-in email contains a one-time link.' );
+check_account( strpos( $GLOBALS['mail'], 'https://example.com/wp-content/plugins/oncologynexus-askonconexus/assets/email-logo.png' ) !== false && strpos( $GLOBALS['mail'], 'alt="OncoNexus"' ) !== false, 'Email includes the site logo and accessible fallback.' );
 check_account( strpos( $GLOBALS['mail'], 'https://develop.oncologynexus.com/ask/profile/' ) !== false && strpos( $GLOBALS['mail_headers'][0], 'text/html' ) !== false, 'Staging receives a styled HTML link to staging.' );
 $result = $accounts->verify( new WP_REST_Request( array( 'token' => $match[1] ) ) );
 check_account( ! is_wp_error( $result ) && $accounts->authenticated( $result->data['token'] ), 'A verified link creates an independent account session.' );

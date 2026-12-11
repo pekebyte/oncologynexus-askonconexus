@@ -64,10 +64,12 @@ class OncologyNexus_Ask_Accounts {
 		$url = $origin . '/ask/profile/#onx-ask-login=' . $token;
 		$safe_name = esc_html( $name );
 		$safe_url = esc_url( $url );
+		$logo_url = esc_url( ONX_ASK_URL . 'assets/email-logo.png' );
 		$body = '<!doctype html><html><body style="margin:0;padding:0;background:#f2f6f5;font-family:Arial,Helvetica,sans-serif;color:#172d2b">'
 			. '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f2f6f5"><tr><td align="center" style="padding:40px 16px">'
 			. '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border:1px solid #dce8e5;border-radius:12px"><tr><td style="padding:36px 32px">'
-			. '<p style="margin:0;color:#356a65;font-size:12px;font-weight:bold;letter-spacing:2px;text-transform:uppercase">OncoNexus · OncoIntelligence AI</p>'
+			. '<img src="' . $logo_url . '" width="187" height="80" alt="OncoNexus" style="display:block;border:0;width:187px;height:80px;max-width:100%">'
+			. '<p style="margin:16px 0 0;color:#356a65;font-size:12px;font-weight:bold;letter-spacing:2px;text-transform:uppercase">OncoIntelligence AI</p>'
 			. '<h1 style="margin:24px 0 16px;font-family:Georgia,serif;font-size:30px;line-height:1.2;color:#123e3a">Your sign-in link</h1>'
 			. '<p style="font-size:16px;line-height:1.6">Hello ' . $safe_name . ',</p><p style="font-size:16px;line-height:1.6">Use the secure link below to access your account and continue exploring OncoIntelligence AI.</p>'
 			. '<table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="#0f4a46" style="border-radius:8px"><a href="' . $safe_url . '" style="display:inline-block;padding:15px 24px;color:#ffffff;text-decoration:none;font-weight:bold">Sign in to your account</a></td></tr></table>'
