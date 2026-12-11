@@ -9,7 +9,7 @@ function add_option( $key, $value, ...$args ) { if ( isset( $GLOBALS['options'][
 function update_option( $key, $value, ...$args ) { $GLOBALS['options'][$key] = $value; return true; }
 function esc_html( $value ) { return htmlspecialchars( $value, ENT_QUOTES ); }
 function esc_url( $value ) { return htmlspecialchars( $value, ENT_QUOTES ); }
-function get_option( $key ) { return $GLOBALS['options'][$key] ?? false; }
+function get_option( $key, $default = false ) { return $GLOBALS['options'][$key] ?? $default; }
 function delete_option( $key ) { if ( ! isset( $GLOBALS['options'][$key] ) ) return false; unset( $GLOBALS['options'][$key] ); return true; }
 function set_transient( $key, $value, $ttl ) { $GLOBALS['transients'][$key] = $value; }
 function get_transient( $key ) { return $GLOBALS['transients'][$key] ?? false; }
@@ -49,3 +49,18 @@ $result = $accounts->send_link( new WP_REST_Request( array( 'mode' => 'signin', 
 check_account( ! is_wp_error( $result ) && preg_match( '/#onx-ask-login=([a-f0-9]{64})/', $GLOBALS['mail'], $match ), 'An existing user can request a link with email only.' );
 $result = $accounts->verify( new WP_REST_Request( array( 'token' => $match[1] ) ) );
 check_account( ! is_wp_error( $result ) && $accounts->authenticated( $result->data['token'] ), 'The email-only sign-in link creates a session.' );
+
+// Deleting and later recreating an account cannot revive a previous session or link.
+unset( $transients['onx_ask_mail_test-ip'] );
+$accounts->send_link( new WP_REST_Request( array( 'mode' => 'signin', 'email' => 'jane@example.com' ) ) );
+preg_match( '/#onx-ask-login=([a-f0-9]{64})/', $GLOBALS['mail'], $pending );
+$account_key = 'onx_ask_account_' . hash_hmac( 'sha256', 'jane@example.com', wp_salt( 'auth' ) );
+update_option( 'onx_ask_generation_' . substr( $account_key, strlen( 'onx_ask_account_' ) ), 'deleted-generation', false );
+delete_option( $account_key );
+check_account( ! $accounts->authenticated( $session ), 'Deleting an account invalidates its active session.' );
+check_account( is_wp_error( $accounts->verify( new WP_REST_Request( array( 'token' => $pending[1] ) ) ) ), 'Deleting an account invalidates outstanding links.' );
+unset( $transients['onx_ask_mail_test-ip'] );
+$accounts->send_link( new WP_REST_Request( array( 'name' => 'Jane', 'email' => 'jane@example.com' ) ) );
+preg_match( '/#onx-ask-login=([a-f0-9]{64})/', $GLOBALS['mail'], $fresh );
+$accounts->verify( new WP_REST_Request( array( 'token' => $fresh[1] ) ) );
+check_account( ! $accounts->authenticated( $session ), 'Re-registering does not revive an old session.' );

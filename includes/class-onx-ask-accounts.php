@@ -19,9 +19,20 @@ class OncologyNexus_Ask_Accounts {
 	}
 	private function token_key( $prefix, $token ) { return $prefix . hash( 'sha256', $token ); }
 	private function account_key( $email ) { return 'onx_ask_account_' . hash_hmac( 'sha256', $email, wp_salt( 'auth' ) ); }
-	public function authenticated( $token ) {
+	private function session_account( $token ) {
 		if ( ! is_string( $token ) || ! preg_match( '/^[a-f0-9]{64}$/', $token ) ) { return false; }
-		return (bool) get_transient( $this->token_key( 'onx_ask_auth_', $token ) );
+		$session = get_transient( $this->token_key( 'onx_ask_auth_', $token ) );
+		$key = is_array( $session ) ? ( $session['key'] ?? '' ) : $session;
+		if ( ! is_string( $key ) || ! preg_match( '/^onx_ask_account_[a-f0-9]{64}$/', $key ) ) { return false; }
+		$account = get_option( $key );
+		if ( ! is_array( $account ) ) { return false; }
+		if ( is_array( $session ) ) {
+			if ( ! isset( $session['version'], $account['version'] ) || ! hash_equals( $account['version'], $session['version'] ) ) { return false; }
+		} elseif ( isset( $account['version'] ) ) { return false; }
+		return $key;
+	}
+	public function authenticated( $token ) {
+		return (bool) $this->session_account( $token );
 	}
 	public function send_link( WP_REST_Request $request ) {
 		$origin = $this->security->check_origin( $request );
@@ -43,7 +54,8 @@ class OncologyNexus_Ask_Accounts {
 		}
 		$token = bin2hex( random_bytes( 32 ) );
 		$key = $this->token_key( 'onx_ask_login_', $token );
-		add_option( $key, array( 'email' => $email, 'name' => $name, 'expires' => time() + 15 * MINUTE_IN_SECONDS ), '', false );
+		$generation = get_option( 'onx_ask_generation_' . substr( $this->account_key( $email ), strlen( 'onx_ask_account_' ) ), '' );
+		add_option( $key, array( 'email' => $email, 'name' => $name, 'generation' => $generation, 'expires' => time() + 15 * MINUTE_IN_SECONDS ), '', false );
 		wp_schedule_single_event( time() + 16 * MINUTE_IN_SECONDS, 'onx_ask_expire_login', array( $key ) );
 		// Only these frontend origins may receive a login token, regardless of CORS settings.
 		$origin = rtrim( (string) $request->get_header( 'origin' ), '/' );
@@ -74,7 +86,7 @@ class OncologyNexus_Ask_Accounts {
 		if ( is_wp_error( $origin ) ) { return $origin; }
 		$token = $request->get_param( 'token' );
 		if ( ! is_string( $token ) || ! preg_match( '/^[a-f0-9]{64}$/', $token ) ) { return new WP_Error( 'onx_account_auth', 'Please sign in again.', array( 'status' => 401 ) ); }
-		$key = get_transient( $this->token_key( 'onx_ask_auth_', $token ) );
+		$key = $this->session_account( $token );
 		$account = $key ? get_option( $key ) : false;
 		if ( ! is_array( $account ) ) { return new WP_Error( 'onx_account_auth', 'Please sign in again.', array( 'status' => 401 ) ); }
 		if ( null !== $request->get_param( 'name' ) ) {
@@ -97,9 +109,13 @@ class OncologyNexus_Ask_Accounts {
 		$account = get_option( $key );
 		if ( ! is_array( $account ) || ! delete_option( $key ) || (int) $account['expires'] < time() ) { return new WP_Error( 'onx_account_link', 'This link is invalid or expired.', array( 'status' => 400 ) ); }
 		$account_key = $this->account_key( $account['email'] );
-		add_option( $account_key, array( 'name' => $account['name'], 'email' => $account['email'], 'created' => time() ), '', false );
+		$generation_key = 'onx_ask_generation_' . substr( $account_key, strlen( 'onx_ask_account_' ) );
+		if ( ( $account['generation'] ?? '' ) !== get_option( $generation_key, '' ) ) { return new WP_Error( 'onx_account_link', 'This link is invalid or expired.', array( 'status' => 400 ) ); }
+		add_option( $account_key, array( 'name' => $account['name'], 'email' => $account['email'], 'created' => time(), 'version' => bin2hex( random_bytes( 16 ) ) ), '', false );
+		$stored = get_option( $account_key );
+		if ( empty( $stored['version'] ) ) { $stored['version'] = bin2hex( random_bytes( 16 ) ); update_option( $account_key, $stored, false ); }
 		$session = bin2hex( random_bytes( 32 ) );
-		set_transient( $this->token_key( 'onx_ask_auth_', $session ), $account_key, 30 * DAY_IN_SECONDS );
+		set_transient( $this->token_key( 'onx_ask_auth_', $session ), array( 'key' => $account_key, 'version' => $stored['version'] ), 30 * DAY_IN_SECONDS );
 		$response = rest_ensure_response( array( 'token' => $session ) );
 		$response->header( 'Cache-Control', 'no-store' );
 		return $response;
