@@ -96,7 +96,19 @@ class OncologyNexus_Ask_Accounts {
 		$key = $this->session_account( $token );
 		$account = $key ? get_option( $key ) : false;
 		if ( ! is_array( $account ) ) { return new WP_Error( 'onx_account_auth', 'Please sign in again.', array( 'status' => 401 ) ); }
-		if ( null !== $request->get_param( 'name' ) ) {
+		if ( null !== $request->get_param( 'first_name' ) || null !== $request->get_param( 'last_name' ) || null !== $request->get_param( 'npi' ) ) {
+			$first_name = sanitize_text_field( (string) $request->get_param( 'first_name' ) );
+			$last_name = sanitize_text_field( (string) $request->get_param( 'last_name' ) );
+			$npi = sanitize_text_field( (string) $request->get_param( 'npi' ) );
+			if ( '' === $first_name || '' === $last_name || strlen( $first_name ) > 80 || strlen( $last_name ) > 80 || ( '' !== $npi && ! preg_match( '/^[0-9]{10}$/', $npi ) ) ) {
+				return new WP_Error( 'onx_account_invalid', 'Enter a valid first name, last name and optional NPI.', array( 'status' => 400 ) );
+			}
+			$account['first_name'] = $first_name;
+			$account['last_name'] = $last_name;
+			$account['name'] = $first_name . ' ' . $last_name;
+			$account['npi'] = $npi;
+			update_option( $key, $account, false );
+		} elseif ( null !== $request->get_param( 'name' ) ) {
 			$name = sanitize_text_field( (string) $request->get_param( 'name' ) );
 			if ( '' === $name || strlen( $name ) > 160 ) { return new WP_Error( 'onx_account_invalid', 'Enter a valid name.', array( 'status' => 400 ) ); }
 			if ( $name !== $account['name'] ) {
@@ -107,7 +119,7 @@ class OncologyNexus_Ask_Accounts {
 			$account['name'] = $name;
 			update_option( $key, $account, false );
 		}
-		$response = rest_ensure_response( array( 'name' => $account['name'], 'email' => $account['email'] ) );
+		$response = rest_ensure_response( array( 'name' => $account['name'], 'first_name' => $account['first_name'] ?? '', 'last_name' => $account['last_name'] ?? '', 'npi' => $account['npi'] ?? '', 'email' => $account['email'] ) );
 		$response->header( 'Cache-Control', 'no-store' );
 		return $response;
 	}

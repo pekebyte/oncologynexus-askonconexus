@@ -46,6 +46,12 @@ check_account( strpos( $GLOBALS['mail'], 'https://develop.oncologynexus.com/ask/
 $result = $accounts->verify( new WP_REST_Request( array( 'token' => $match[1] ) ) );
 check_account( ! is_wp_error( $result ) && $accounts->authenticated( $result->data['token'] ), 'A verified link creates an independent account session.' );
 $session = $result->data['token'];
+$profile = $accounts->profile( new WP_REST_Request( array( 'token' => $session, 'first_name' => 'Jane', 'last_name' => 'Smith', 'npi' => '1234567890' ) ) );
+check_account( $profile->data['first_name'] === 'Jane' && $profile->data['last_name'] === 'Smith' && $profile->data['npi'] === '1234567890', 'Profile saves and returns separate fields.' );
+check_account( is_wp_error( $accounts->profile( new WP_REST_Request( array( 'token' => $session, 'first_name' => 'Jane', 'last_name' => 'Smith', 'npi' => '123' ) ) ) ), 'Profile rejects an invalid NPI.' );
+$profile = $accounts->profile( new WP_REST_Request( array( 'token' => $session, 'first_name' => 'Jane', 'last_name' => 'Smith', 'npi' => '' ) ) );
+check_account( $profile->data['npi'] === '', 'Profile permits removing the optional NPI.' );
+
 $profile = $accounts->profile( new WP_REST_Request( array( 'token' => $session, 'name' => 'Jane Smith' ) ) );
 check_account( $profile->data['name'] === 'Jane Smith' && $profile->data['email'] === 'jane@example.com', 'Authenticated users can update their profile.' );
 check_account( is_wp_error( $accounts->profile( new WP_REST_Request( array( 'token' => str_repeat( 'a', 64 ) ) ) ) ), 'Unknown sessions cannot access profiles.' );
