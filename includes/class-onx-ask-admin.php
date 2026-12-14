@@ -55,6 +55,7 @@ class OncologyNexus_Ask_Admin {
 			'dashicons-format-chat',
 			81
 		);
+		add_submenu_page( 'onx-ask', __( 'Ask Accounts', 'onx-ask' ), __( 'Accounts', 'onx-ask' ), 'manage_options', 'onx-ask-accounts', array( $this, 'render_accounts_page' ) );
 	}
 
 	public function register_settings() {
@@ -73,7 +74,7 @@ class OncologyNexus_Ask_Admin {
 	 * @param string $hook Current admin page.
 	 */
 	public function enqueue_assets( $hook ) {
-		if ( 'toplevel_page_onx-ask' !== $hook ) {
+		if ( ! in_array( $hook, array( 'toplevel_page_onx-ask', 'ask-onconexus_page_onx-ask-accounts' ), true ) ) {
 			return;
 		}
 
@@ -117,7 +118,7 @@ class OncologyNexus_Ask_Admin {
 		}
 
 		$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : 'settings';
-		if ( ! in_array( $tab, array( 'settings', 'index', 'playground', 'accounts' ), true ) ) {
+		if ( ! in_array( $tab, array( 'settings', 'index', 'playground' ), true ) ) {
 			$tab = 'settings';
 		}
 
@@ -157,17 +158,12 @@ class OncologyNexus_Ask_Admin {
 					<span class="dashicons dashicons-testimonial"></span>
 					<?php esc_html_e( 'Playground', 'onx-ask' ); ?>
 				</a>
-				<a href="<?php echo esc_url( admin_url( 'admin.php?page=onx-ask&tab=accounts' ) ); ?>" class="onx-ask-tab <?php echo 'accounts' === $tab ? 'is-active' : ''; ?>">
-					<span class="dashicons dashicons-groups"></span>
-					<?php esc_html_e( 'Accounts', 'onx-ask' ); ?>
-				</a>
+
 			</nav>
 
 			<div class="onx-ask-body">
 				<?php
-				if ( 'accounts' === $tab ) {
-					$this->render_accounts_tab();
-				} elseif ( 'index' === $tab ) {
+				if ( 'index' === $tab ) {
 					$this->render_index_tab();
 				} elseif ( 'playground' === $tab ) {
 					$this->render_playground_tab();
@@ -191,8 +187,15 @@ class OncologyNexus_Ask_Admin {
 			update_option( 'onx_ask_generation_' . substr( $key, strlen( 'onx_ask_account_' ) ), bin2hex( random_bytes( 16 ) ), false );
 			delete_option( $key );
 		}
-		wp_safe_redirect( admin_url( 'admin.php?page=onx-ask&tab=accounts&deleted=1' ) );
+		wp_safe_redirect( admin_url( 'admin.php?page=onx-ask-accounts&deleted=1' ) );
 		exit;
+	}
+
+	public function render_accounts_page() {
+		if ( ! current_user_can( 'manage_options' ) ) { wp_die( esc_html__( 'You do not have permission to manage accounts.', 'onx-ask' ) ); }
+		echo '<div class="wrap onx-ask-wrap"><h1>' . esc_html__( 'Ask OncoNexus Accounts', 'onx-ask' ) . '</h1><div class="onx-ask-body">';
+		$this->render_accounts_tab();
+		echo '</div></div>';
 	}
 
 	private function render_accounts_tab() {
@@ -212,23 +215,23 @@ class OncologyNexus_Ask_Admin {
 			<p class="onx-ask-muted"><?php esc_html_e( 'These accounts are separate from WordPress users. Only people who have verified their email appear here.', 'onx-ask' ); ?></p>
 			<?php if ( isset( $_GET['deleted'] ) && '1' === $_GET['deleted'] ) : ?><div class="notice notice-success inline"><p><?php esc_html_e( 'Account deleted.', 'onx-ask' ); ?></p></div><?php endif; ?>
 			<form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>">
-				<input type="hidden" name="page" value="onx-ask"><input type="hidden" name="tab" value="accounts">
+				<input type="hidden" name="page" value="onx-ask-accounts">
 				<label for="onx-accounts-search" class="screen-reader-text"><?php esc_html_e( 'Search accounts', 'onx-ask' ); ?></label>
-				<input id="onx-accounts-search" type="search" name="s" value="<?php echo esc_attr( $search ); ?>" placeholder="<?php esc_attr_e( 'Name or email', 'onx-ask' ); ?>">
+				<input id="onx-accounts-search" type="search" name="s" value="<?php echo esc_attr( $search ); ?>" placeholder="<?php esc_attr_e( 'Name, email or NPI', 'onx-ask' ); ?>">
 				<button class="button"><?php esc_html_e( 'Search', 'onx-ask' ); ?></button>
 			</form>
 			<p><?php echo esc_html( sprintf( _n( '%s account', '%s accounts', $total, 'onx-ask' ), number_format_i18n( $total ) ) ); ?></p>
-			<table class="widefat striped onx-ask-table"><thead><tr><th><?php esc_html_e( 'Name', 'onx-ask' ); ?></th><th><?php esc_html_e( 'Email', 'onx-ask' ); ?></th><th><?php esc_html_e( 'Registered', 'onx-ask' ); ?></th><th><?php esc_html_e( 'Actions', 'onx-ask' ); ?></th></tr></thead><tbody>
-			<?php if ( ! $keys ) : ?><tr><td colspan="4"><?php esc_html_e( 'No accounts found.', 'onx-ask' ); ?></td></tr><?php endif; ?>
+			<table class="widefat striped onx-ask-table"><thead><tr><th><?php esc_html_e( 'First Name', 'onx-ask' ); ?></th><th><?php esc_html_e( 'Last Name', 'onx-ask' ); ?></th><th><?php esc_html_e( 'NPI', 'onx-ask' ); ?></th><th><?php esc_html_e( 'Email', 'onx-ask' ); ?></th><th><?php esc_html_e( 'Registered', 'onx-ask' ); ?></th><th><?php esc_html_e( 'Actions', 'onx-ask' ); ?></th></tr></thead><tbody>
+			<?php if ( ! $keys ) : ?><tr><td colspan="6"><?php esc_html_e( 'No accounts found.', 'onx-ask' ); ?></td></tr><?php endif; ?>
 			<?php foreach ( $keys as $key ) : $account = get_option( $key ); if ( ! is_array( $account ) ) { continue; } ?>
-			<tr><td><?php echo esc_html( $account['name'] ?? '' ); ?></td><td><?php echo esc_html( $account['email'] ?? '' ); ?></td><td><?php echo ! empty( $account['created'] ) ? esc_html( wp_date( get_option( 'date_format' ), (int) $account['created'] ) ) : '—'; ?></td><td>
+			<tr><td><?php echo esc_html( ! empty( $account['first_name'] ) ? $account['first_name'] : ( $account['name'] ?? '' ) ); ?></td><td><?php echo esc_html( $account['last_name'] ?? '' ); ?></td><td><?php echo esc_html( $account['npi'] ?? '' ); ?></td><td><?php echo esc_html( $account['email'] ?? '' ); ?></td><td><?php echo ! empty( $account['created'] ) ? esc_html( wp_date( get_option( 'date_format' ), (int) $account['created'] ) ) : '—'; ?></td><td>
 				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="return confirm(<?php echo esc_attr( wp_json_encode( __( 'Delete this account? Its active sessions and unused sign-in links will stop working.', 'onx-ask' ) ) ); ?>)">
 					<input type="hidden" name="action" value="onx_ask_delete_account"><input type="hidden" name="account" value="<?php echo esc_attr( $key ); ?>"><?php wp_nonce_field( 'onx_ask_delete_' . $key ); ?>
 					<button type="submit" class="button-link-delete"><?php esc_html_e( 'Delete', 'onx-ask' ); ?></button>
 				</form>
 			</td></tr><?php endforeach; ?>
 			</tbody></table>
-			<?php if ( $pages > 1 ) : ?><div class="tablenav"><div class="tablenav-pages"><?php echo wp_kses_post( paginate_links( array( 'base' => str_replace( '999999999', '%#%', add_query_arg( array( 'page' => 'onx-ask', 'tab' => 'accounts', 's' => $search, 'paged' => 999999999 ), admin_url( 'admin.php' ) ) ), 'format' => '', 'current' => $page, 'total' => $pages ) ) ); ?></div></div><?php endif; ?>
+			<?php if ( $pages > 1 ) : ?><div class="tablenav"><div class="tablenav-pages"><?php echo wp_kses_post( paginate_links( array( 'base' => str_replace( '999999999', '%#%', add_query_arg( array( 'page' => 'onx-ask-accounts', 's' => $search, 'paged' => 999999999 ), admin_url( 'admin.php' ) ) ), 'format' => '', 'current' => $page, 'total' => $pages ) ) ); ?></div></div><?php endif; ?>
 		</div>
 		<?php
 	}

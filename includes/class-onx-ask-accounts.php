@@ -37,11 +37,16 @@ class OncologyNexus_Ask_Accounts {
 	public function send_link( WP_REST_Request $request ) {
 		$origin = $this->security->check_origin( $request );
 		if ( is_wp_error( $origin ) ) { return $origin; }
-		$name = sanitize_text_field( (string) $request->get_param( 'name' ) );
+		$first_name = sanitize_text_field( (string) $request->get_param( 'first_name' ) );
+		$last_name = sanitize_text_field( (string) $request->get_param( 'last_name' ) );
+		$npi = sanitize_text_field( (string) $request->get_param( 'npi' ) );
+		// Continue accepting the old frontend while deployments are rolled out.
+		$legacy_name = sanitize_text_field( (string) $request->get_param( 'name' ) );
+		$name = $first_name || $last_name ? trim( $first_name . ' ' . $last_name ) : $legacy_name;
 		$email = strtolower( sanitize_email( (string) $request->get_param( 'email' ) ) );
 		$mode = $request->get_param( 'mode' );
 		$mode = null === $mode ? 'register' : $mode;
-		if ( ! in_array( $mode, array( 'register', 'signin' ), true ) || ( 'register' === $mode && ( '' === $name || strlen( $name ) > 160 ) ) || ! is_email( $email ) || strlen( $email ) > 254 ) {
+		if ( ! in_array( $mode, array( 'register', 'signin' ), true ) || ( 'register' === $mode && ( '' === $name || strlen( $name ) > 160 || ( ( '' !== $first_name || '' !== $last_name ) && ( '' === $first_name || '' === $last_name || strlen( $first_name ) > 80 || strlen( $last_name ) > 80 ) ) || ( '' !== $npi && ! preg_match( '/^[0-9]{10}$/', $npi ) ) ) ) || ! is_email( $email ) || strlen( $email ) > 254 ) {
 			return new WP_Error( 'onx_account_invalid', 'Enter a valid name and email address.', array( 'status' => 400 ) );
 		}
 		$rate_key = 'onx_ask_mail_' . $this->security->ip_hash();
@@ -55,7 +60,7 @@ class OncologyNexus_Ask_Accounts {
 		$token = bin2hex( random_bytes( 32 ) );
 		$key = $this->token_key( 'onx_ask_login_', $token );
 		$generation = get_option( 'onx_ask_generation_' . substr( $this->account_key( $email ), strlen( 'onx_ask_account_' ) ), '' );
-		add_option( $key, array( 'email' => $email, 'name' => $name, 'generation' => $generation, 'expires' => time() + 15 * MINUTE_IN_SECONDS ), '', false );
+		add_option( $key, array( 'email' => $email, 'name' => $name, 'first_name' => $first_name, 'last_name' => $last_name, 'npi' => $npi, 'generation' => $generation, 'expires' => time() + 15 * MINUTE_IN_SECONDS ), '', false );
 		wp_schedule_single_event( time() + 16 * MINUTE_IN_SECONDS, 'onx_ask_expire_login', array( $key ) );
 		// Only these frontend origins may receive a login token, regardless of CORS settings.
 		$origin = rtrim( (string) $request->get_header( 'origin' ), '/' );
@@ -94,6 +99,11 @@ class OncologyNexus_Ask_Accounts {
 		if ( null !== $request->get_param( 'name' ) ) {
 			$name = sanitize_text_field( (string) $request->get_param( 'name' ) );
 			if ( '' === $name || strlen( $name ) > 160 ) { return new WP_Error( 'onx_account_invalid', 'Enter a valid name.', array( 'status' => 400 ) ); }
+			if ( $name !== $account['name'] ) {
+				// Older profile clients edit a single name; avoid retaining stale parts.
+				$account['first_name'] = '';
+				$account['last_name'] = '';
+			}
 			$account['name'] = $name;
 			update_option( $key, $account, false );
 		}
@@ -113,7 +123,7 @@ class OncologyNexus_Ask_Accounts {
 		$account_key = $this->account_key( $account['email'] );
 		$generation_key = 'onx_ask_generation_' . substr( $account_key, strlen( 'onx_ask_account_' ) );
 		if ( ( $account['generation'] ?? '' ) !== get_option( $generation_key, '' ) ) { return new WP_Error( 'onx_account_link', 'This link is invalid or expired.', array( 'status' => 400 ) ); }
-		add_option( $account_key, array( 'name' => $account['name'], 'email' => $account['email'], 'created' => time(), 'version' => bin2hex( random_bytes( 16 ) ) ), '', false );
+		add_option( $account_key, array( 'name' => $account['name'], 'first_name' => $account['first_name'] ?? '', 'last_name' => $account['last_name'] ?? '', 'npi' => $account['npi'] ?? '', 'email' => $account['email'], 'created' => time(), 'version' => bin2hex( random_bytes( 16 ) ) ), '', false );
 		$stored = get_option( $account_key );
 		if ( empty( $stored['version'] ) ) { $stored['version'] = bin2hex( random_bytes( 16 ) ); update_option( $account_key, $stored, false ); }
 		$session = bin2hex( random_bytes( 32 ) );

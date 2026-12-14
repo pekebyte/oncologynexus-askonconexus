@@ -29,6 +29,15 @@ class FakeSecurity { function check_origin( $request ) { return true; } function
 require __DIR__ . '/../includes/class-onx-ask-accounts.php';
 function check_account( $condition, $message ) { if ( ! $condition ) throw new RuntimeException( $message ); echo "PASS: $message\n"; }
 $accounts = new OncologyNexus_Ask_Accounts( new FakeSecurity() );
+check_account( is_wp_error( $accounts->send_link( new WP_REST_Request( array( 'first_name' => 'Jane', 'last_name' => '', 'email' => 'jane@example.com' ) ) ) ), 'Both name fields are required for the new registration.' );
+check_account( is_wp_error( $accounts->send_link( new WP_REST_Request( array( 'first_name' => 'Jane', 'last_name' => 'Smith', 'npi' => '123', 'email' => 'jane@example.com' ) ) ) ), 'An invalid NPI is rejected.' );
+$result = $accounts->send_link( new WP_REST_Request( array( 'first_name' => 'Jane', 'last_name' => 'Smith', 'npi' => '1234567890', 'email' => 'new@example.com' ) ) );
+preg_match( '/#onx-ask-login=([a-f0-9]{64})/', $GLOBALS['mail'], $new_match );
+$accounts->verify( new WP_REST_Request( array( 'token' => $new_match[1] ) ) );
+$new_key = 'onx_ask_account_' . hash_hmac( 'sha256', 'new@example.com', wp_salt( 'auth' ) );
+check_account( $options[$new_key]['first_name'] === 'Jane' && $options[$new_key]['last_name'] === 'Smith' && $options[$new_key]['npi'] === '1234567890', 'Verified registration stores the separate fields.' );
+unset( $transients['onx_ask_mail_test-ip'] );
+
 check_account( is_wp_error( $accounts->send_link( new WP_REST_Request( array( 'name' => '', 'email' => 'bad' ) ) ) ), 'Invalid registration is rejected.' );
 $result = $accounts->send_link( new WP_REST_Request( array( 'name' => 'Jane', 'email' => 'jane@example.com', 'origin' => 'https://develop.oncologynexus.com' ) ) );
 check_account( ! is_wp_error( $result ) && preg_match( '/#onx-ask-login=([a-f0-9]{64})/', $GLOBALS['mail'], $match ), 'Sign-in email contains a one-time link.' );
