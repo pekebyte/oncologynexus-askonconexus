@@ -55,6 +55,7 @@ class OncologyNexus_Ask_Settings {
 			'anthropic_api_key'       => '',
 			'gemini_api_key'          => '',
 			'grok_api_key'            => '',
+			'web_search_enabled'      => true,
 			'trends_enabled'          => true,
 			'trends_refresh_minutes'  => 60,
 			'grok_trends_model'       => 'grok-4.7',
@@ -418,6 +419,7 @@ class OncologyNexus_Ask_Settings {
 		foreach ( $booleans as $key ) {
 			$out[ $key ] = ! empty( $input[ $key ] );
 		}
+		$out['web_search_enabled'] = isset( $input['web_search_enabled'] ) ? ! empty( $input['web_search_enabled'] ) : $current['web_search_enabled'];
 
 		$text_fields = array(
 			'brand_name',

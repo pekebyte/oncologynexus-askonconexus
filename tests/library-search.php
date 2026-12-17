@@ -13,22 +13,35 @@ function apply_filters( $name, $value, ...$args ) { return $value; }
 function do_action( ...$args ) {}
 function get_transient( $key ) { return false; }
 function set_transient( ...$args ) {}
-function get_option( $key, $default = false ) { return $default; }
+function get_option( $key, $default = false ) { return $GLOBALS['onx_test_options'][ $key ] ?? $default; }
+function update_option( $key, $value, ...$args ) { $GLOBALS['onx_test_options'][ $key ] = $value; }
+function delete_option( $key ) { unset( $GLOBALS['onx_test_options'][ $key ] ); }
 function get_bloginfo( $key ) { return 'Test library'; }
 function get_the_title( $id ) { return 'EGFR lung cancer'; }
 function get_post_type_object( $type ) { return null; }
 function wp_strip_all_tags( $value ) { return strip_tags( $value ); }
 function wp_json_encode( $value ) { return json_encode( $value ); }
+function wp_parse_url( $url, $component ) { return parse_url( $url, $component ); }
 function absint( $value ) { return abs( (int) $value ); }
 function __( $text, $domain ) { return $text; }
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
-class WP_Error {}
+class WP_Error {
+	private $code;
+	private $data;
+	public function __construct( $code = '', $message = '', $data = null ) { $this->code = $code; $this->data = $data; }
+	public function get_error_code() { return $this->code; }
+	public function get_error_data() { return $this->data; }
+}
 
 class OncologyNexus_Ask_Settings {
 	public $configured = true;
+	public $web_search_enabled = true;
+	public $grok_key = 'test-key';
 	public function get( $key, $default = null ) {
+		if ( 'web_search_enabled' === $key ) { return $this->web_search_enabled; }
 		return in_array( $key, array( 'enable_logging', 'enable_answer_cache' ), true ) ? false : $default;
 	}
+	public function api_key( $provider ) { return $this->grok_key; }
 	public function is_enabled() { return true; }
 	public function is_configured() { return $this->configured; }
 	public function suggested_questions() { return array(); }
@@ -66,20 +79,39 @@ class OncologyNexus_Ask_Vector_Store {
 		return $rows;
 	}
 }
-class OncologyNexus_Ask_LLM {
+class OncologyNexus_Ask_HTTP {
+	public static $request;
+	public static $response;
+	public static $get_request;
+	public static $get_response = array();
+	public static $calls = 0;
+	public static function post_json( $url, array $body, ...$args ) {
+		++self::$calls;
+		self::$request = $body;
+		return self::$response;
+	}
+	public static function get_json( $url, ...$args ) {
+		self::$get_request = $url;
+		return self::$get_response;
+	}
+}
+
+require __DIR__ . '/../includes/class-onx-ask-llm.php';
+
+class Test_Ask_LLM extends OncologyNexus_Ask_LLM {
 	public $answer = 'The library covers BRCA breast cancer research. [1]';
 	public $calls = 0;
 	public $rewrite_input = '';
 	public $rewrite_calls = 0;
 	public $rewrite_result = null;
 	public $answer_input = '';
-	public function sanitize_messages( $messages ) { return $messages; }
-	public function complete_simple( $system, $user, $args ) {
+	public function sanitize_messages( array $messages ) { return $messages; }
+	public function complete_simple( $system, $user, array $args = array() ) {
 		++$this->rewrite_calls;
 		$this->rewrite_input = $user;
 		return null !== $this->rewrite_result ? $this->rewrite_result : substr( $user, strrpos( $user, 'Latest question: ' ) + 17 );
 	}
-	public function complete( $system, $messages, $args ) {
+	public function complete( $system, array $messages, array $args = array() ) {
 		++$this->calls;
 		$this->answer_input = $messages[0]['content'];
 		return array( 'text' => $this->answer, 'provider' => 'test', 'model' => 'test', 'usage' => array() );
@@ -96,7 +128,7 @@ function check( $condition, $message ) {
 
 $settings = new OncologyNexus_Ask_Settings();
 $store = new OncologyNexus_Ask_Vector_Store();
-$llm = new OncologyNexus_Ask_LLM();
+$llm = new Test_Ask_LLM( $settings );
 $embeddings = new OncologyNexus_Ask_Embeddings();
 $retriever = new OncologyNexus_Ask_Retriever( $settings, $embeddings, $store, $llm );
 $service = new OncologyNexus_Ask_Service( $settings, $retriever, $llm, $store, new OncologyNexus_Ask_Security() );
@@ -163,4 +195,83 @@ check( $reads === $store->reads && strpos( $response['answer'], 'Which article' 
 $llm->answer = 'The site covers BRCA research. [1]';
 $response = $service->ask( array( 'question' => 'Hello, what does the site say about BRCA?' ) );
 check( ! empty( $response['sources'] ) && 'Hello, what does the site say about BRCA?' === $response['search_query'], 'A greeting combined with a clinical question still searches the library.' );
+
+$source = 'https://www.fda.gov/example';
+$web_content = array(
+	'type' => 'output_text',
+	'text' => "Un avance reciente.[[3]]($source) Otra frase con la misma fuente.[[3]]($source)",
+	'annotations' => array( array( 'type' => 'url_citation', 'title' => 'Source title', 'url' => $source ) ),
+);
+OncologyNexus_Ask_HTTP::$response = array(
+	'status' => 'completed',
+	'output' => array( array( 'type' => 'message', 'role' => 'assistant', 'content' => array( $web_content ) ) ),
+);
+$store->chunk_count = 0;
+$settings->configured = false;
+foreach ( array( 'que es lo ultimo en oncologia', '¿Qué es lo último en oncología?', 'What is the latest in oncology?', 'Busca en internet información sobre melanoma' ) as $question ) {
+	$response = $service->ask( array( 'question' => $question, 'current_post_id' => 1, 'conversation' => $old_history ) );
+	check( 'grok' === $response['provider'] && ! $response['index_ready'], 'Eligible questions use web search without a built library index: ' . $question );
+	check( 1 === count( $response['sources'] ) && $source === $response['sources'][0]['url'] && 2 === substr_count( $response['answer'], '[1]' ), 'Repeated annotations produce one linked source with consistent numbering.' );
+	check( 'web_search' === OncologyNexus_Ask_HTTP::$request['tools'][0]['type'] && ! OncologyNexus_Ask_HTTP::$request['store'], 'The request uses the web tool with response storage disabled.' );
+	check( array( 'role' => 'user', 'content' => $question ) === OncologyNexus_Ask_HTTP::$request['input'][1] && 2 === count( OncologyNexus_Ask_HTTP::$request['input'] ), 'Only the current question goes to web search.' );
+}
+
+OncologyNexus_Ask_HTTP::$response['output'][0]['content'][0]['annotations'] = array();
+OncologyNexus_Ask_HTTP::$response['citations'] = array( $source );
+$response = $service->ask( array( 'question' => 'What are the latest advances in KRAS G12C inhibitors?' ) );
+check( $source === $response['sources'][0]['url'], 'Top-level provider citations can verify inline links when message annotations are missing.' );
+unset( OncologyNexus_Ask_HTTP::$response['citations'] );
+$response = $service->ask( array( 'question' => 'que es lo ultimo en oncologia' ) );
+check( empty( $response['sources'] ) && 0 === strpos( $response['answer'], 'No pude verificar' ), 'An unannotated answer is replaced with a Spanish verification message.' );
+OncologyNexus_Ask_HTTP::$response['output'][0]['content'][0] = array(
+	'type' => 'output_text',
+	'text' => 'An unsupported claim.[[1]](https://example.test/claim)',
+	'annotations' => array( array( 'type' => 'url_citation', 'title' => '1', 'url' => 'https://example.test/claim' ) ),
+);
+$response = $service->ask( array( 'question' => 'What is the latest in oncology?' ) );
+check( empty( $response['sources'] ), 'Even a provider-annotated citation must be on the allowed domain list.' );
+
+$web_calls = OncologyNexus_Ask_HTTP::$calls;
+$settings->grok_key = '';
+$response = $service->ask( array( 'question' => 'What is the latest in oncology?' ) );
+check( empty( $response['sources'] ) && OncologyNexus_Ask_HTTP::$calls === $web_calls, 'A missing Grok key skips Grok and an empty literature lookup returns an honest fallback.' );
+$settings->grok_key = 'test-key';
+$settings->configured = true;
+$store->chunk_count = 2;
+foreach ( array( 'What is the latest news about football?', 'Explain BRCA', 'What recent BRCA news has this site covered?', 'What are the latest findings in this BRCA study?' ) as $question ) {
+	$service->ask( array( 'question' => $question, 'current_post_id' => 1 ) );
+	check( OncologyNexus_Ask_HTTP::$calls === $web_calls, 'The question stays in the library path: ' . $question );
+}
+
+$trend = 'What does the site library cover about intismeran, INTerpath-005, and pembrolizumab in muscle-invasive urothelial cancer?';
+OncologyNexus_Ask_HTTP::$response = new WP_Error( 'onx_ask_provider_error', 'Private upstream response', array( 'status' => 429 ) );
+OncologyNexus_Ask_HTTP::$get_response = array( 'studies' => array(
+	array(
+		'hasResults' => false,
+		'protocolSection' => array(
+			'identificationModule' => array( 'nctId' => 'NCT12345678', 'briefTitle' => 'Example study' ),
+			'descriptionModule' => array( 'briefSummary' => 'An example study description.' ),
+		),
+	),
+) );
+$llm->answer = 'The registry describes a planned study. [1]';
+$reads = $store->reads;
+$response = $service->ask( array( 'question' => $trend ) );
+check( $store->reads > $reads && false !== strpos( $response['answer'], 'external sources' ), 'A trends question checks the library and labels the external fallback.' );
+check( 'https://clinicaltrials.gov/study/NCT12345678' === $response['sources'][0]['url'], 'A named trend can use an independently fetched trial registration.' );
+check( false !== strpos( urldecode( OncologyNexus_Ask_HTTP::$get_request ), 'query.term="INTerpath-005"' ), 'The registry query uses the study identifier.' );
+check( 'onx_ask_provider_error (HTTP 429)' === get_option( 'onx_ask_web_error' ), 'Admin diagnosis records the failure code and HTTP status.' );
+
+OncologyNexus_Ask_HTTP::$get_response = array( 'resultList' => array( 'result' => array(
+	array( 'pmid' => '12345678', 'title' => 'Example KRAS G12C publication', 'abstractText' => 'An example research abstract.' ),
+) ) );
+$llm->answer = 'The supplied publication reports preliminary research. [1]';
+$response = $service->ask( array( 'question' => 'What are the latest advances in KRAS G12C inhibitors?' ) );
+check( 'https://pubmed.ncbi.nlm.nih.gov/12345678/' === $response['sources'][0]['url'], 'The exact KRAS question can fall back to a retrieved publication.' );
+check( false !== strpos( urldecode( OncologyNexus_Ask_HTTP::$get_request ), '(KRAS G12C inhibitors) AND SRC:MED' ), 'The literature query removes conversational wording and searches the topic.' );
+$web_calls = OncologyNexus_Ask_HTTP::$calls;
+
+$settings->web_search_enabled = false;
+$service->ask( array( 'question' => 'What is the latest on BRCA?' ) );
+check( OncologyNexus_Ask_HTTP::$calls === $web_calls, 'The settings toggle disables chat web search.' );
 echo 'All regression checks passed.' . PHP_EOL;

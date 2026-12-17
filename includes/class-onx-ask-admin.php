@@ -364,7 +364,7 @@ class OncologyNexus_Ask_Admin {
 			</div>
 
 			<div class="onx-ask-card">
-				<h2><span class="dashicons dashicons-chart-line"></span> <?php esc_html_e( 'Trending on X — Grok', 'onx-ask' ); ?></h2>
+				<h2><span class="dashicons dashicons-chart-line"></span> <?php esc_html_e( 'Trending on X and chat web search — Grok', 'onx-ask' ); ?></h2>
 				<p class="onx-ask-muted"><?php esc_html_e( 'Fills the trends section inside Ask OncoIntelligence with oncology discussions found on X over the last 72 hours. Refreshes every hour by default using WP-Cron; change the interval below. X sources and related site content are shown separately. xAI search and token charges apply.', 'onx-ask' ); ?></p>
 				<div class="onx-ask-grid">
 					<div class="onx-ask-field">
@@ -375,12 +375,20 @@ class OncologyNexus_Ask_Admin {
 						</label>
 					</div>
 					<div class="onx-ask-field">
-						<label for="onx-grok-model"><?php esc_html_e( 'Grok model with X Search support', 'onx-ask' ); ?></label>
+						<label class="onx-ask-switch">
+							<input type="hidden" name="<?php echo esc_attr( $this->field_name( 'web_search_enabled' ) ); ?>" value="0">
+							<input type="checkbox" name="<?php echo esc_attr( $this->field_name( 'web_search_enabled' ) ); ?>" value="1" <?php checked( 1, (int) $this->settings->get( 'web_search_enabled', true ) ); ?>>
+							<span><?php esc_html_e( 'Enable web search in chat', 'onx-ask' ); ?></span>
+						</label>
+						<p class="description"><?php esc_html_e( 'Allows current oncology questions and explicit requests for external oncology sources to use Grok Web Search. xAI search and token charges apply.', 'onx-ask' ); ?></p>
+					</div>
+					<div class="onx-ask-field">
+						<label for="onx-grok-model"><?php esc_html_e( 'Grok model for X Search and Web Search', 'onx-ask' ); ?></label>
 						<input type="text" id="onx-grok-model" name="<?php echo esc_attr( $this->field_name( 'grok_trends_model' ) ); ?>" value="<?php echo esc_attr( (string) $this->settings->get( 'grok_trends_model' ) ); ?>" class="regular-text" required>
 					</div>
 					<?php $this->render_number( 'trends_refresh_minutes', __( 'Refresh interval (minutes)', 'onx-ask' ), 15, 1440, __( 'Default: 60 minutes (1 hour). Range: 15 minutes to 24 hours. Save settings to apply the new schedule. More frequent refreshes increase xAI usage.', 'onx-ask' ) ); ?>
 				</div>
-				<?php $this->render_key_field( 'grok', 'Grok / xAI API key (trends only)' ); ?>
+				<?php $this->render_key_field( 'grok', 'Grok / xAI API key' ); ?>
 				<p class="description"><?php esc_html_e( 'Independent of the chat and embedding providers. You can also define ONX_ASK_GROK_API_KEY in wp-config.php. Save settings before refreshing.', 'onx-ask' ); ?></p>
 				<div class="onx-ask-actions">
 					<button type="button" class="button" data-onx-action="grok-key-test"><?php esc_html_e( 'Test saved Grok key', 'onx-ask' ); ?></button>
@@ -395,6 +403,9 @@ class OncologyNexus_Ask_Admin {
 				) ); ?></p>
 				<?php if ( get_option( 'onx_ask_trends_error', '' ) ) : ?>
 					<p class="description" data-onx-trends-error><?php esc_html_e( 'Last trends refresh error: ', 'onx-ask' ); ?><?php echo esc_html( (string) get_option( 'onx_ask_trends_error' ) ); ?></p>
+				<?php endif; ?>
+				<?php if ( get_option( 'onx_ask_web_error', '' ) ) : ?>
+					<p class="description"><?php esc_html_e( 'Last Grok Web Search error:', 'onx-ask' ); ?> <?php echo esc_html( (string) get_option( 'onx_ask_web_error' ) ); ?></p>
 				<?php endif; ?>
 			</div>
 
