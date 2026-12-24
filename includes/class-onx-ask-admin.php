@@ -393,7 +393,7 @@ class OncologyNexus_Ask_Admin {
 							<input type="checkbox" name="<?php echo esc_attr( $this->field_name( 'web_search_enabled' ) ); ?>" value="1" <?php checked( 1, (int) $this->settings->get( 'web_search_enabled', true ) ); ?>>
 							<span><?php esc_html_e( 'Enable web search in chat', 'onx-ask' ); ?></span>
 						</label>
-						<p class="description"><?php esc_html_e( 'Allows current oncology questions and explicit requests for external oncology sources to use Grok Web Search. xAI search and token charges apply.', 'onx-ask' ); ?></p>
+						<p class="description"><?php esc_html_e( 'Tries Grok Web Search for general oncology questions when the library cannot support an answer, and when users ask for external sources. xAI search and token charges apply.', 'onx-ask' ); ?></p>
 					</div>
 					<div class="onx-ask-field">
 						<label for="onx-grok-model"><?php esc_html_e( 'Grok model for X Search and Web Search', 'onx-ask' ); ?></label>

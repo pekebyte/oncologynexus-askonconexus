@@ -172,11 +172,14 @@ $store->similarity = 0.8;
 check( count( $retriever->retrieve( 'paraphrase' ) ) === 2, 'Strong semantic matches survive without exact lexical overlap.' );
 $store->similarity = 0.1;
 
+$settings->web_search_enabled = false;
 foreach ( array( 'Unsupported uncited claim.', 'An invented source. [999]', 'Based on the provided library content, the site’s library does not contain information regarding "NGS, Surveillance, SSA, PRRT, and Sequencing Strategies".\n\nConsult a qualified healthcare provider [1].' ) as $answer ) {
 	$llm->answer = $answer;
 	$response = $service->ask( array( 'question' => 'BRCA', 'current_post_id' => 1 ) );
 	check( empty( $response['sources'] ) && strpos( $response['answer'], 'enough information' ) !== false, 'Unverifiable answer is replaced with insufficient information: ' . $answer );
 }
+
+$settings->web_search_enabled = true;
 
 $llm->rewrite_result = 'EGFR lung cancer summary';
 check( $retriever->needs_context( 'And PRRT?' ), 'A follow-up can retain context even when it contains a clinical acronym.' );
@@ -206,6 +209,46 @@ OncologyNexus_Ask_HTTP::$response = array(
 	'status' => 'completed',
 	'output' => array( array( 'type' => 'message', 'role' => 'assistant', 'content' => array( $web_content ) ) ),
 );
+$web_calls = OncologyNexus_Ask_HTTP::$calls;
+$reads = $store->reads;
+$response = $service->ask( array( 'question' => 'What are the latest developments in BRCA research?' ) );
+check( 'test' === $response['provider'] && $store->reads > $reads && OncologyNexus_Ask_HTTP::$calls === $web_calls, 'A current oncology question uses a grounded library answer first.' );
+check( 'What do external sources say about this topic?' === $response['follow_up_questions'][0], 'Grounded library answers invite a conversational external follow-up.' );
+
+$reads = $store->reads;
+$generation_calls = $llm->calls;
+$response = $service->ask( array( 'question' => 'Define glioblastoma' ) );
+check( $store->reads > $reads && $llm->calls === $generation_calls && 'grok' === $response['provider'], 'A general oncology question with no matching library sources falls back after retrieval.' );
+check( false !== strpos( $response['answer'], 'checked external sources' ) && 'web' === $response['sources'][0]['type'], 'The handoff is labeled and includes external citations.' );
+
+foreach ( array( 'INSUFFICIENT', 'Unsupported claim with a mismatched citation [999].' ) as $answer ) {
+	$llm->answer = $answer;
+	$response = $service->ask( array( 'question' => 'What does BRCA testing measure?' ) );
+	check( 'grok' === $response['provider'] && false === strpos( $response['answer'], $answer ), 'A library response without supporting citations is replaced with cited external evidence.' );
+}
+
+$history = array(
+	array( 'role' => 'user', 'content' => 'Explain BRCA testing' ),
+	array( 'role' => 'assistant', 'content' => 'Previous generated text must stay out of web search.' ),
+);
+$llm->rewrite_result = 'BRCA testing evidence and clinical limitations';
+$question = 'Any new evidence?';
+$response = $service->ask( array( 'question' => $question, 'conversation' => $history ) );
+$input = OncologyNexus_Ask_HTTP::$request['input'][1]['content'];
+check( 'grok' === $response['provider'] && 0 === strpos( $input, $question ) && false !== strpos( $input, $llm->rewrite_result ), 'A short follow-up falls back with the latest question and its resolved clinical subject.' );
+check( false === strpos( $input, $history[0]['content'] ) && false === strpos( $input, $history[1]['content'] ), 'The web request excludes the prior user and assistant messages.' );
+
+$reads = $store->reads;
+$response = $service->ask( array( 'question' => 'What do external sources say about this topic?', 'conversation' => $history ) );
+check( 'grok' === $response['provider'] && $store->reads === $reads && false === strpos( $response['answer'], 'checked external sources' ), 'An explicitly requested external follow-up respects the source choice and skips the handoff explanation.' );
+$llm->rewrite_result = null;
+
+$web_calls = OncologyNexus_Ask_HTTP::$calls;
+foreach ( array( 'What are the latest findings in this BRCA study?', 'What recent BRCA news has this site covered?', 'Explain BRCA without using external sources', 'What is the latest football news?' ) as $question ) {
+	$response = $service->ask( array( 'question' => $question, 'current_post_id' => 1 ) );
+	check( empty( $response['sources'] ) && OncologyNexus_Ask_HTTP::$calls === $web_calls, 'Site-scoped and unrelated questions stay outside external oncology search: ' . $question );
+}
+
 $store->chunk_count = 0;
 $settings->configured = false;
 foreach ( array( 'que es lo ultimo en oncologia', '¿Qué es lo último en oncología?', 'What is the latest in oncology?', 'Busca en internet información sobre melanoma' ) as $question ) {
@@ -222,7 +265,7 @@ $response = $service->ask( array( 'question' => 'What are the latest advances in
 check( $source === $response['sources'][0]['url'], 'Top-level provider citations can verify inline links when message annotations are missing.' );
 unset( OncologyNexus_Ask_HTTP::$response['citations'] );
 $response = $service->ask( array( 'question' => 'que es lo ultimo en oncologia' ) );
-check( empty( $response['sources'] ) && 0 === strpos( $response['answer'], 'No pude verificar' ), 'An unannotated answer is replaced with a Spanish verification message.' );
+check( empty( $response['sources'] ) && false !== strpos( $response['answer'], 'ni en fuentes externas' ), 'An unannotated fallback explains in Spanish that neither source could verify the answer.' );
 OncologyNexus_Ask_HTTP::$response['output'][0]['content'][0] = array(
 	'type' => 'output_text',
 	'text' => 'An unsupported claim.[[1]](https://example.test/claim)',
@@ -238,6 +281,7 @@ check( empty( $response['sources'] ) && OncologyNexus_Ask_HTTP::$calls === $web_
 $settings->grok_key = 'test-key';
 $settings->configured = true;
 $store->chunk_count = 2;
+$llm->answer = 'The site covers BRCA research. [1]';
 foreach ( array( 'What is the latest news about football?', 'Explain BRCA', 'What recent BRCA news has this site covered?', 'What are the latest findings in this BRCA study?' ) as $question ) {
 	$service->ask( array( 'question' => $question, 'current_post_id' => 1 ) );
 	check( OncologyNexus_Ask_HTTP::$calls === $web_calls, 'The question stays in the library path: ' . $question );
@@ -269,9 +313,14 @@ $llm->answer = 'The supplied publication reports preliminary research. [1]';
 $response = $service->ask( array( 'question' => 'What are the latest advances in KRAS G12C inhibitors?' ) );
 check( 'https://pubmed.ncbi.nlm.nih.gov/12345678/' === $response['sources'][0]['url'], 'The exact KRAS question can fall back to a retrieved publication.' );
 check( false !== strpos( urldecode( OncologyNexus_Ask_HTTP::$get_request ), '(KRAS G12C inhibitors) AND SRC:MED' ), 'The literature query removes conversational wording and searches the topic.' );
+$llm->answer = 'The supplied publication defines the condition. [1]';
+$response = $service->ask( array( 'question' => 'What is glioblastoma?' ) );
+check( 'https://pubmed.ncbi.nlm.nih.gov/12345678/' === $response['sources'][0]['url'], 'General oncology questions can also fall back to a retrieved publication.' );
+check( false !== strpos( urldecode( OncologyNexus_Ask_HTTP::$get_request ), '(glioblastoma) AND SRC:MED' ), 'A conversational definition question searches the topic in the literature.' );
 $web_calls = OncologyNexus_Ask_HTTP::$calls;
 
 $settings->web_search_enabled = false;
-$service->ask( array( 'question' => 'What is the latest on BRCA?' ) );
-check( OncologyNexus_Ask_HTTP::$calls === $web_calls, 'The settings toggle disables chat web search.' );
+$llm->answer = 'INSUFFICIENT';
+$response = $service->ask( array( 'question' => 'What is the latest on BRCA?' ) );
+check( empty( $response['sources'] ) && OncologyNexus_Ask_HTTP::$calls === $web_calls, 'The settings toggle prevents external fallback even without library evidence.' );
 echo 'All regression checks passed.' . PHP_EOL;
