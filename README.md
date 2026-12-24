@@ -455,12 +455,21 @@ Run the offline retrieval/grounding regression checks with PHP 7.4+ and mbstring
 php wp-content/plugins/oncologynexus-askonconexus/tests/library-search.php
 ```
 
-An opaque session ID identifies server-side history, scoped by hashed client IP
-and article. History expires after 20 idle minutes and retains at most eight
-messages; each session permits ten successful questions. New chat, closing the
-window, navigation and idle expiry start a fresh frontend session. The browser
-does not upload conversation history. Legacy callers may continue sending
-`conversation` without `ask_session_id`.
+Guest chats are scoped by a hashed client IP and article. Guest history expires
+after 20 idle minutes, keeps up to eight messages and allows three successful
+questions per session.
+
+For verified Ask accounts, WordPress saves completed questions, answers and
+citations in the conversation table. The authenticated
+`POST /oncologynexus/v1/ask/account/conversations` endpoint serves the history
+shown under **Your account → Conversation history**. Users can reopen a chat
+and continue up to the existing ten-question limit. Deleting the Ask account
+also deletes its saved chats. Update the WordPress plugin before publishing
+the frontend so the new table and endpoint are available.
+
+The browser sends an opaque session ID and leaves conversation context on
+the server. Legacy admin requests may still supply `conversation` without
+`ask_session_id`.
 
 The plugin returns JSON when generation finishes. The frontend adapts `answer`,
 `sources` and `follow_up_questions` to its chat events and also supports SSE from

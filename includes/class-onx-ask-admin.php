@@ -182,10 +182,23 @@ class OncologyNexus_Ask_Admin {
 		$key = isset( $_POST['account'] ) ? sanitize_text_field( wp_unslash( $_POST['account'] ) ) : '';
 		if ( ! preg_match( '/^onx_ask_account_[a-f0-9]{64}$/', $key ) ) { wp_die( esc_html__( 'Invalid account.', 'onx-ask' ) ); }
 		check_admin_referer( 'onx_ask_delete_' . $key );
-		if ( is_array( get_option( $key ) ) ) {
-			// Rotate the generation before deletion to invalidate outstanding links.
-			update_option( 'onx_ask_generation_' . substr( $key, strlen( 'onx_ask_account_' ) ), bin2hex( random_bytes( 16 ) ), false );
-			delete_option( $key );
+		global $wpdb;
+		$lock = OncologyNexus_Ask_Conversations::lock_name( $key );
+		if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock, 1 ) ) ) {
+			wp_die( esc_html__( 'This account has an active request. Please try again.', 'onx-ask' ) );
+		}
+		try {
+			$deleted = OncologyNexus_Ask_Conversations::delete_for( $key );
+			if ( $deleted && is_array( get_option( $key ) ) ) {
+				// Rotate the generation before deletion to invalidate outstanding links.
+				update_option( 'onx_ask_generation_' . substr( $key, strlen( 'onx_ask_account_' ) ), bin2hex( random_bytes( 16 ) ), false );
+				$deleted = delete_option( $key );
+			}
+		} finally {
+			$wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) );
+		}
+		if ( ! $deleted ) {
+			wp_die( esc_html__( 'Unable to delete this Ask account. Please try again.', 'onx-ask' ) );
 		}
 		wp_safe_redirect( admin_url( 'admin.php?page=onx-ask-accounts&deleted=1' ) );
 		exit;
@@ -225,7 +238,7 @@ class OncologyNexus_Ask_Admin {
 			<?php if ( ! $keys ) : ?><tr><td colspan="6"><?php esc_html_e( 'No accounts found.', 'onx-ask' ); ?></td></tr><?php endif; ?>
 			<?php foreach ( $keys as $key ) : $account = get_option( $key ); if ( ! is_array( $account ) ) { continue; } ?>
 			<tr><td><?php echo esc_html( ! empty( $account['first_name'] ) ? $account['first_name'] : ( $account['name'] ?? '' ) ); ?></td><td><?php echo esc_html( $account['last_name'] ?? '' ); ?></td><td><?php echo esc_html( $account['npi'] ?? '' ); ?></td><td><?php echo esc_html( $account['email'] ?? '' ); ?></td><td><?php echo ! empty( $account['created'] ) ? esc_html( wp_date( get_option( 'date_format' ), (int) $account['created'] ) ) : '—'; ?></td><td>
-				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="return confirm(<?php echo esc_attr( wp_json_encode( __( 'Delete this account? Its active sessions and unused sign-in links will stop working.', 'onx-ask' ) ) ); ?>)">
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="return confirm(<?php echo esc_attr( wp_json_encode( __( 'Delete this account and its saved conversations? Active sessions and unused sign-in links will stop working.', 'onx-ask' ) ) ); ?>)">
 					<input type="hidden" name="action" value="onx_ask_delete_account"><input type="hidden" name="account" value="<?php echo esc_attr( $key ); ?>"><?php wp_nonce_field( 'onx_ask_delete_' . $key ); ?>
 					<button type="submit" class="button-link-delete"><?php esc_html_e( 'Delete', 'onx-ask' ); ?></button>
 				</form>

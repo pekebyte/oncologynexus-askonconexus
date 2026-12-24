@@ -54,6 +54,7 @@ function onx_ask_uninstall_site() {
 		$wpdb->prefix . 'onx_ask_chunks',
 		$wpdb->prefix . 'onx_ask_documents',
 		$wpdb->prefix . 'onx_ask_logs',
+		$wpdb->prefix . 'onx_ask_conversations',
 	);
 
 	foreach ( $tables as $table ) {

@@ -22,8 +22,7 @@ class OncologyNexus_Ask_Installer {
 			update_option( ONX_ASK_OPTION, array_merge( $settings->defaults(), $existing ), false );
 		}
 
-		$store = new OncologyNexus_Ask_Vector_Store();
-		$store->install();
+		self::install_tables();
 
 		if ( false === get_option( 'onx_ask_index_version', false ) ) {
 			add_option( 'onx_ask_index_version', '0', '', 'no' );
@@ -52,7 +51,15 @@ class OncologyNexus_Ask_Installer {
 			return;
 		}
 
+		self::install_tables();
+	}
+
+	private static function install_tables() {
 		$store = new OncologyNexus_Ask_Vector_Store();
 		$store->install();
+		if ( OncologyNexus_Ask_Conversations::install() ) {
+			update_option( 'onx_ask_db_version', ONX_ASK_DB_VERSION, true );
+		}
 	}
+
 }

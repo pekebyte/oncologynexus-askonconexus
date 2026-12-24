@@ -109,6 +109,10 @@ class OncologyNexus_Ask_REST {
 						'type' => 'string',
 						'pattern' => '^[A-Za-z0-9_-]{16,128}$',
 					),
+					'turn_id' => array(
+						'type' => 'string',
+						'pattern' => '^[A-Za-z0-9_-]{16,128}$',
+					),
 					'mode' => array(
 						'type' => 'string',
 						'enum' => array( 'general', 'article' ),
@@ -273,8 +277,6 @@ class OncologyNexus_Ask_REST {
 			}
 		}
 
-		// The browser sends only an opaque ID. History expires after 20 idle
-		// minutes and is isolated by client, session and article scope.
 		$page = (array) $request->get_param( 'page' );
 		$post_id = 'article' === $request->get_param( 'mode' ) && isset( $page['post_id'] ) ? absint( $page['post_id'] ) : 0;
 		if ( 'article' === $request->get_param( 'mode' ) ) {
@@ -284,30 +286,66 @@ class OncologyNexus_Ask_REST {
 			}
 		}
 		$session_id = (string) $request->get_param( 'ask_session_id' );
-		$session_key = '' !== $session_id ? 'onx_ask_s_' . hash( 'sha256', $this->security->ip_hash() . '|' . $session_id . '|' . $post_id ) : '';
-		if ( ! current_user_can( 'manage_options' ) && ! $session_key ) {
+		$token = $request->get_param( 'account_token' );
+		$accounts = onx_ask()->accounts;
+		$account = $accounts->session_account( $token );
+		$auth_error = new WP_Error( 'onx_ask_registration_required', 'Sign in again to continue this chat.', array( 'status' => 403 ) );
+		if ( ! $account && ! empty( $token ) ) {
+			return $this->error_response( $auth_error );
+		}
+		if ( '' === $session_id && ! current_user_can( 'manage_options' ) ) {
 			return $this->error_response( new WP_Error( 'onx_ask_session_required', 'A chat session is required.', array( 'status' => 400 ) ) );
 		}
+		// Guest history remains temporary and scoped to the client and article.
+		$session_key = ! $account && '' !== $session_id
+			? 'onx_ask_s_' . hash( 'sha256', $this->security->ip_hash() . '|' . $session_id . '|' . $post_id )
+			: '';
+		$saved_chat = $account && '' !== $session_id;
 		global $wpdb;
-		$lock = $session_key ? 'onx_' . substr( hash( 'sha256', $session_key ), 0, 48 ) : '';
+		$lock = $saved_chat ? OncologyNexus_Ask_Conversations::lock_name( $account )
+			: ( $session_key ? 'onx_' . substr( hash( 'sha256', $session_key ), 0, 48 ) : '' );
 		if ( $lock && '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock, 1 ) ) ) {
 			return $this->error_response( new WP_Error( 'onx_ask_busy', 'A question is already being processed in this chat.', array( 'status' => 429 ) ) );
 		}
 		try {
 			$session = $session_key ? get_transient( $session_key ) : false;
 			$session = is_array( $session ) ? $session : array( 'history' => array(), 'turns' => 0 );
-			$registered = onx_ask()->accounts->authenticated( $request->get_param( 'account_token' ) );
-			if ( ! $registered && ! current_user_can( 'manage_options' ) && $session['turns'] >= 3 ) {
+			$turns = array();
+			$question = $request->get_param( 'question' );
+			$turn_id = $request->get_param( 'turn_id' );
+			if ( $saved_chat ) {
+				if ( $account !== $accounts->session_account( $token, true ) ) {
+					return $this->error_response( $auth_error );
+				}
+				$conversation = OncologyNexus_Ask_Conversations::find( $account, $session_id );
+				if ( is_wp_error( $conversation ) ) { return $this->error_response( $conversation ); }
+				if ( $conversation && $post_id !== $conversation['post_id'] ) {
+					return $this->error_response( new WP_Error( 'onx_ask_invalid_page', 'This chat belongs to a different article.', array( 'status' => 400 ) ) );
+				}
+				$question = $this->security->sanitize_question( $question );
+				if ( is_wp_error( $question ) ) { return $this->error_response( $question ); }
+
+				$turns = $conversation['turns'] ?? array();
+				foreach ( $turns as $turn ) {
+					if ( $turn_id && $turn_id === $turn['turn_id'] && $question === $turn['question'] ) {
+						return $this->answer_response( $turn['response'] );
+					}
+					$session['history'][] = array( 'role' => 'user', 'content' => $turn['question'] );
+					$session['history'][] = array( 'role' => 'assistant', 'content' => $turn['response']['answer'] );
+				}
+				$session['turns'] = count( $turns );
+			}
+			if ( ! $account && ! current_user_can( 'manage_options' ) && $session['turns'] >= 3 ) {
 				return $this->error_response( new WP_Error( 'onx_ask_registration_required', 'Register to continue asking questions.', array( 'status' => 403 ) ) );
 			}
-			if ( $session_key && $session['turns'] >= 10 ) {
+			if ( ( $session_key || $saved_chat ) && $session['turns'] >= 10 ) {
 				return $this->error_response( new WP_Error( 'onx_ask_session_limit', 'Please start a new chat to ask more questions.', array( 'status' => 429 ) ) );
 			}
 
 			$result = $this->service->ask(
 				array(
-					'question'     => $request->get_param( 'question' ),
-					'conversation' => $session_key ? $session['history'] : $request->get_param( 'conversation' ),
+					'question'     => $question,
+					'conversation' => ( $session_key || $saved_chat ) ? $session['history'] : $request->get_param( 'conversation' ),
 					'current_post_id' => $post_id,
 					'post_types'   => $request->get_param( 'post_types' ),
 					'session_id'   => $request->get_param( 'session_id' ),
@@ -318,22 +356,34 @@ class OncologyNexus_Ask_REST {
 				return $this->error_response( $result );
 			}
 
-			if ( $session_key && isset( $result['answer'] ) ) {
-				$session['history'][] = array( 'role' => 'user', 'content' => $request->get_param( 'question' ) );
+			if ( $saved_chat && ! empty( $result['answer'] ) ) {
+				$turns[] = array(
+					'turn_id'  => $turn_id,
+					'question' => $question,
+					'response' => array_intersect_key( $result, array_flip( array( 'answer', 'sources', 'follow_up_questions', 'refused' ) ) ),
+				);
+				if ( ! OncologyNexus_Ask_Conversations::save( $account, $session_id, $post_id, $turns ) ) {
+					return $this->error_response( OncologyNexus_Ask_Conversations::storage_error() );
+				}
+			} elseif ( $session_key && isset( $result['answer'] ) ) {
+				$session['history'][] = array( 'role' => 'user', 'content' => $question );
 				$session['history'][] = array( 'role' => 'assistant', 'content' => $result['answer'] );
 				$session['history'] = $this->security->sanitize_history( $session['history'] );
 				++$session['turns'];
 				set_transient( $session_key, $session, 20 * MINUTE_IN_SECONDS );
 			}
 
-			$response = rest_ensure_response( $result );
-			$response->header( 'Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0' );
-			$response->header( 'X-Robots-Tag', 'noindex' );
-
-			return $response;
+			return $this->answer_response( $result );
 		} finally {
 			if ( $lock ) { $wpdb->get_var( $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock ) ); }
 		}
+	}
+
+	private function answer_response( array $result ) {
+		$response = rest_ensure_response( $result );
+		$response->header( 'Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0' );
+		$response->header( 'X-Robots-Tag', 'noindex' );
+		return $response;
 	}
 
 	/**

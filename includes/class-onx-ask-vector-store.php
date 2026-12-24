@@ -110,9 +110,6 @@ class OncologyNexus_Ask_Vector_Store {
 		) {$charset};";
 
 		dbDelta( $sql );
-
-		// Autoloaded so the per-request version guard never issues a query.
-		update_option( 'onx_ask_db_version', ONX_ASK_DB_VERSION, true );
 	}
 
 	/**

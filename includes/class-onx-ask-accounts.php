@@ -16,15 +16,33 @@ class OncologyNexus_Ask_Accounts {
 		register_rest_route( 'oncologynexus/v1', '/ask/account/link', array( 'methods' => 'POST', 'callback' => array( $this, 'send_link' ), 'permission_callback' => '__return_true' ) );
 		register_rest_route( 'oncologynexus/v1', '/ask/account/profile', array( 'methods' => 'POST', 'callback' => array( $this, 'profile' ), 'permission_callback' => '__return_true' ) );
 		register_rest_route( 'oncologynexus/v1', '/ask/account/verify', array( 'methods' => 'POST', 'callback' => array( $this, 'verify' ), 'permission_callback' => '__return_true' ) );
+		register_rest_route( 'oncologynexus/v1', '/ask/account/conversations', array(
+			'methods' => 'POST',
+			'callback' => array( $this, 'conversations' ),
+			'permission_callback' => '__return_true',
+			'args' => array(
+				'ask_session_id' => array( 'type' => 'string', 'pattern' => '^[A-Za-z0-9_-]{16,128}$' ),
+				'page' => array( 'type' => 'integer', 'minimum' => 1, 'default' => 1 ),
+			),
+		) );
 	}
 	private function token_key( $prefix, $token ) { return $prefix . hash( 'sha256', $token ); }
 	private function account_key( $email ) { return 'onx_ask_account_' . hash_hmac( 'sha256', $email, wp_salt( 'auth' ) ); }
-	private function session_account( $token ) {
+	public function session_account( $token, $fresh = false ) {
 		if ( ! is_string( $token ) || ! preg_match( '/^[a-f0-9]{64}$/', $token ) ) { return false; }
 		$session = get_transient( $this->token_key( 'onx_ask_auth_', $token ) );
 		$key = is_array( $session ) ? ( $session['key'] ?? '' ) : $session;
 		if ( ! is_string( $key ) || ! preg_match( '/^onx_ask_account_[a-f0-9]{64}$/', $key ) ) { return false; }
-		$account = get_option( $key );
+		if ( $fresh ) {
+			// A request waiting for the account lock may have cached the deleted account.
+			global $wpdb;
+			$account = maybe_unserialize( $wpdb->get_var( $wpdb->prepare(
+				"SELECT option_value FROM {$wpdb->options} WHERE option_name = %s",
+				$key
+			) ) );
+		} else {
+			$account = get_option( $key );
+		}
 		if ( ! is_array( $account ) ) { return false; }
 		if ( is_array( $session ) ) {
 			if ( ! isset( $session['version'], $account['version'] ) || ! hash_equals( $account['version'], $session['version'] ) ) { return false; }
@@ -33,6 +51,34 @@ class OncologyNexus_Ask_Accounts {
 	}
 	public function authenticated( $token ) {
 		return (bool) $this->session_account( $token );
+	}
+	/** Read conversation summaries or one transcript for the verified account. */
+	public function conversations( WP_REST_Request $request ) {
+		$origin = $this->security->check_origin( $request );
+		$account = is_wp_error( $origin ) ? false : $this->session_account( $request->get_param( 'token' ) );
+
+		if ( is_wp_error( $origin ) ) {
+			$data = $origin;
+		} elseif ( ! $account ) {
+			$data = new WP_Error( 'onx_account_auth', 'Please sign in again.', array( 'status' => 401 ) );
+		} elseif ( $request->get_param( 'ask_session_id' ) ) {
+			$data = OncologyNexus_Ask_Conversations::find( $account, $request->get_param( 'ask_session_id' ) );
+			if ( null === $data ) {
+				$data = new WP_Error( 'onx_ask_conversation_missing', 'Conversation not found.', array( 'status' => 404 ) );
+			} elseif ( ! is_wp_error( $data ) ) {
+				foreach ( $data['turns'] as &$turn ) {
+					unset( $turn['turn_id'] );
+				}
+				unset( $turn );
+			}
+		} else {
+			$data = OncologyNexus_Ask_Conversations::list_for( $account, max( 1, (int) $request->get_param( 'page' ) ) );
+		}
+
+		$response = is_wp_error( $data ) ? rest_convert_error_to_response( $data ) : rest_ensure_response( $data );
+		$response->header( 'Cache-Control', 'private, no-store' );
+		$response->header( 'X-Robots-Tag', 'noindex' );
+		return $response;
 	}
 	public function send_link( WP_REST_Request $request ) {
 		$origin = $this->security->check_origin( $request );

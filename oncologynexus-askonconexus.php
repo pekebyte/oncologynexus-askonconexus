@@ -3,7 +3,7 @@
  * Plugin Name:       OncologyNexus - Ask Onconexus
  * Plugin URI:        https://oncologynexus.com/
  * Description:       Retrieval-augmented generation (RAG) assistant for the headless Next.js frontend. Indexes every published piece of site content, retrieves the most relevant passages with hybrid dense + lexical search, and answers questions through OpenAI, Anthropic Claude or Google Gemini with inline citations.
- * Version:           1.2.3
+ * Version:           1.2.4
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Author:            Pedro Molina
@@ -34,12 +34,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'ONX_ASK_VERSION', '1.2.3' );
+define( 'ONX_ASK_VERSION', '1.2.4' );
 define( 'ONX_ASK_FILE', __FILE__ );
 define( 'ONX_ASK_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ONX_ASK_URL', plugin_dir_url( __FILE__ ) );
 define( 'ONX_ASK_OPTION', 'onx_ask_settings' );
-define( 'ONX_ASK_DB_VERSION', '1.0.0' );
+define( 'ONX_ASK_DB_VERSION', '1.1.0' );
 
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-settings.php';
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-http.php';
@@ -52,6 +52,7 @@ require_once ONX_ASK_DIR . 'includes/class-onx-ask-indexer.php';
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-retriever.php';
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-trends.php';
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-security.php';
+require_once ONX_ASK_DIR . 'includes/class-onx-ask-conversations.php';
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-accounts.php';
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-service.php';
 require_once ONX_ASK_DIR . 'includes/class-onx-ask-rest.php';
