@@ -420,6 +420,9 @@ class OncologyNexus_Ask_Admin {
 				<?php if ( get_option( 'onx_ask_web_error', '' ) ) : ?>
 					<p class="description"><?php esc_html_e( 'Last Grok Web Search error:', 'onx-ask' ); ?> <?php echo esc_html( (string) get_option( 'onx_ask_web_error' ) ); ?></p>
 				<?php endif; ?>
+				<?php if ( get_option( 'onx_ask_publications_error', '' ) ) : ?>
+					<p class="description"><?php esc_html_e( 'Last publication search error:', 'onx-ask' ); ?> <?php echo esc_html( (string) get_option( 'onx_ask_publications_error' ) ); ?></p>
+				<?php endif; ?>
 			</div>
 
 			<div class="onx-ask-card">

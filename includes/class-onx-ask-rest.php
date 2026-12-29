@@ -326,9 +326,17 @@ class OncologyNexus_Ask_REST {
 				if ( is_wp_error( $question ) ) { return $this->error_response( $question ); }
 
 				$turns = $conversation['turns'] ?? array();
-				foreach ( $turns as $turn ) {
+				$last_turn = array_key_last( $turns );
+				foreach ( $turns as $key => $turn ) {
 					if ( $turn_id && $turn_id === $turn['turn_id'] && $question === $turn['question'] ) {
-						return $this->answer_response( $turn['response'] );
+						if ( $key !== $last_turn || ! OncologyNexus_Ask_Service::is_retryable_response( $turn['response'] ) ) {
+							$response = $this->answer_response( $turn['response'] );
+							$response->header( 'X-Onx-Ask-Replayed', '1' );
+							return $response;
+						}
+						// Replace only the latest failed turn. Leave the stored copy until save succeeds.
+						array_pop( $turns );
+						break;
 					}
 					$session['history'][] = array( 'role' => 'user', 'content' => $turn['question'] );
 					$session['history'][] = array( 'role' => 'assistant', 'content' => $turn['response']['answer'] );
@@ -360,7 +368,7 @@ class OncologyNexus_Ask_REST {
 				$turns[] = array(
 					'turn_id'  => $turn_id,
 					'question' => $question,
-					'response' => array_intersect_key( $result, array_flip( array( 'answer', 'sources', 'follow_up_questions', 'refused' ) ) ),
+					'response' => array_intersect_key( $result, array_flip( array( 'answer', 'sources', 'follow_up_questions', 'refused', 'retryable' ) ) ),
 				);
 				if ( ! OncologyNexus_Ask_Conversations::save( $account, $session_id, $post_id, $turns ) ) {
 					return $this->error_response( OncologyNexus_Ask_Conversations::storage_error() );
@@ -383,6 +391,7 @@ class OncologyNexus_Ask_REST {
 		$response = rest_ensure_response( $result );
 		$response->header( 'Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0' );
 		$response->header( 'X-Robots-Tag', 'noindex' );
+		$response->header( 'X-Onx-Ask-Version', ONX_ASK_VERSION );
 		return $response;
 	}
 

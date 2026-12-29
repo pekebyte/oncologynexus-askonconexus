@@ -67,6 +67,7 @@ class OncologyNexus_Ask_HTTP {
 		$timeout = (int) apply_filters( 'onx_ask_http_timeout', $timeout, $url );
 		$args['timeout'] = max( 5, $timeout );
 
+		$started = microtime( true );
 		$attempt = 0;
 		do {
 			$response = 'GET' === $method
@@ -79,13 +80,23 @@ class OncologyNexus_Ask_HTTP {
 					usleep( 400000 * $attempt );
 					continue;
 				}
+				$message = $response->get_error_message();
+				$diagnostics = array(
+					'transport_code' => sanitize_key( $response->get_error_code() ),
+					'elapsed_ms'     => (int) round( ( microtime( true ) - $started ) * 1000 ),
+					'timeout_s'      => $args['timeout'],
+				);
+				if ( preg_match( '/\bcURL error (\d{1,3}):/i', $message, $match ) ) {
+					$diagnostics['curl_errno'] = (int) $match[1];
+				}
 				return new WP_Error(
 					'onx_ask_http_error',
 					sprintf(
 						/* translators: %s: HTTP error message. */
 						__( 'Could not reach the AI provider: %s', 'onx-ask' ),
-						$response->get_error_message()
-					)
+						$message
+					),
+					$diagnostics
 				);
 			}
 
