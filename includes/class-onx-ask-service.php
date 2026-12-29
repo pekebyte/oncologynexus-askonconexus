@@ -105,7 +105,7 @@ class OncologyNexus_Ask_Service {
 		$configured = $this->settings->is_configured();
 		$index_ready = (int) $stats['chunks'] > 0;
 		$resolved_query = $question;
-		if ( $configured && ( $index_ready || ( $web_enabled && ! $library_only ) ) ) {
+		if ( $configured ) {
 			$resolved_query = $this->retriever->rewrite_query( $question, $history, $page_title );
 		}
 		$external_topic = '' !== $trend_topic ? $trend_topic : $resolved_query;
@@ -120,73 +120,30 @@ class OncologyNexus_Ask_Service {
 			}
 			return new WP_Error( 'onx_ask_not_configured', __( 'The assistant is not configured yet. Add an API key in WordPress → Ask OncoNexus.', 'onx-ask' ), array( 'status' => 503 ) );
 		}
-		$no_library_answer = function ( $message, array $sources, $index_ready ) use ( $question, $started, $index_version, $can_use_web, $external_topic, $trend_topic ) {
-			if ( $can_use_web ) {
-				return $this->answer_from_web( $question, $external_topic, $index_ready, $started, $index_version, true, $trend_topic );
-			}
-			return $this->fallback( $message, $sources, $index_ready, $started, $question, $index_version );
-		};
-
-		if ( ! $index_ready ) {
-			return $no_library_answer(
-				__( 'I am still learning this site’s library. The content index has not been built yet — please try again once the site administrator finishes indexing.', 'onx-ask' ),
-				array(),
-				false
-			);
-		}
 
 		$search_query = $resolved_query;
-
-		$chunks = $this->retriever->retrieve(
-			$search_query,
-			array(
-				'post_types'     => $post_types,
-				'context_chunks' => (int) $this->settings->get( 'context_chunks', 8 ),
-				'top_k'          => (int) $this->settings->get( 'top_k', 40 ),
-				'max_per_doc'    => (int) $this->settings->get( 'max_per_doc', 2 ),
-			)
+		$retrieval_args = array(
+			'post_types'     => $post_types,
+			'context_chunks' => (int) $this->settings->get( 'context_chunks', 8 ),
+			'top_k'          => (int) $this->settings->get( 'top_k', 40 ),
+			'max_per_doc'    => (int) $this->settings->get( 'max_per_doc', 2 ),
 		);
 
+		$chunks = $index_ready ? $this->retriever->retrieve( $search_query, $retrieval_args ) : array();
 		// A rewrite that is too narrow should not lose a good answer.
-		if ( empty( $chunks ) && $search_query !== $question ) {
+		if ( $index_ready && empty( $chunks ) && $search_query !== $question ) {
 			$search_query = $question;
-			$chunks       = $this->retriever->retrieve(
-				$question,
-				array(
-					'post_types'     => $post_types,
-					'context_chunks' => (int) $this->settings->get( 'context_chunks', 8 ),
-					'top_k'          => (int) $this->settings->get( 'top_k', 40 ),
-					'max_per_doc'    => (int) $this->settings->get( 'max_per_doc', 2 ),
-				)
-			);
+			$chunks       = $this->retriever->retrieve( $question, $retrieval_args );
 		}
 
-		if ( empty( $chunks ) ) {
-			return $no_library_answer(
-				sprintf(
-					/* translators: %s: site name. */
-					__( 'I could not find anything in the %s library that answers that yet. Try rephrasing with a specific cancer type, biomarker, drug, trial or conference name.', 'onx-ask' ),
-					get_bloginfo( 'name' )
-				),
-				array(),
-				true
-			);
-		}
-
-		$built = $this->retriever->build_context( $chunks, (int) $this->settings->get( 'max_context_chars', 12000 ) );
-		if ( '' === $built['context'] ) {
-			return $no_library_answer(
-				__( 'I found related pages, but none of them contain a clear answer. Try a more specific question.', 'onx-ask' ),
-				$built['sources'],
-				true
-			);
-		}
+		$max_context_chars = (int) $this->settings->get( 'max_context_chars', 12000 );
+		$built = $this->retriever->build_context( $chunks, $max_context_chars );
 
 		$system = $this->system_prompt();
 		$offer_web = $can_use_web && $this->settings->get( 'enable_query_rewrite', true );
 
 		$cache_key = '';
-		if ( $this->settings->get( 'enable_answer_cache', true ) ) {
+		if ( '' !== $built['context'] && $this->settings->get( 'enable_answer_cache', true ) ) {
 			$cache_key = 'onx_ask_a_' . md5(
 				wp_json_encode(
 					array(
@@ -213,6 +170,69 @@ class OncologyNexus_Ask_Service {
 			}
 		}
 
+		$result = $this->grounded_completion( $system, $question, $search_query, $page_title, $built );
+		$matched = ! empty( $chunks );
+		if ( null === $result ) {
+			$search_query = '' !== $trend_topic ? $trend_topic : $resolved_query;
+			$chunks = $this->retriever->retrieve_published( $search_query, $retrieval_args );
+			$matched = $matched || ! empty( $chunks );
+			$built = $this->retriever->build_context( $chunks, $max_context_chars );
+			$result = $this->grounded_completion( $system, $question, $search_query, $page_title, $built );
+			// Live pages can change independently of the index version.
+			$cache_key = '';
+		}
+
+		if ( null === $result ) {
+			if ( $can_use_web ) {
+				return $this->answer_from_web( $question, $external_topic, $index_ready, $started, $index_version, true, $trend_topic );
+			}
+			$message = $matched
+				? __( 'I could not find enough information in the site’s library to answer that reliably. Try a more specific question.', 'onx-ask' )
+				: sprintf(
+					/* translators: %s: site name. */
+					__( 'I could not find anything in the %s library that answers that yet. Try rephrasing with a specific cancer type, biomarker, drug, trial or conference name.', 'onx-ask' ),
+					get_bloginfo( 'name' )
+				);
+			return $this->fallback( $message, array(), $index_ready, $started, $question, $index_version );
+		}
+
+		if ( is_wp_error( $result ) ) {
+			if ( '' !== $trend_topic ) {
+				return $this->answer_from_web( $question, $external_topic, $index_ready, $started, $index_version, true, $trend_topic );
+			}
+			$this->log_error( $question, $result->get_error_message() );
+			return new WP_Error(
+				'onx_ask_provider_error',
+				sprintf(
+					/* translators: %s: provider error. */
+					__( 'The assistant could not reach its language model: %s', 'onx-ask' ),
+					$result->get_error_message()
+				),
+				array( 'status' => 502 )
+			);
+		}
+
+		$response = $this->answer_payload( $result['answer'], $result['sources'], $question, $index_version, $index_ready );
+		if ( $offer_web ) {
+			$follow_up = $this->is_spanish_question( $question )
+				? '¿Qué dicen las fuentes externas sobre este tema?'
+				: __( 'What do external sources say about this topic?', 'onx-ask' );
+			$response['follow_up_questions'] = array_slice( array_unique( array_merge( array( $follow_up ), $response['follow_up_questions'] ) ), 0, 3 );
+		}
+		$response['provider'] = $result['provider'];
+		$response['model'] = $result['model'];
+		$response['search_query'] = $search_query;
+		$response['usage'] = $result['usage'];
+
+		return $this->publish_answer( $response, $question, $chunks, $started, $cache_key );
+	}
+
+	/** Return null when the passages cannot support a cited answer. */
+	private function grounded_completion( $system, $question, $search_query, $page_title, array $built ) {
+		if ( '' === $built['context'] ) {
+			return null;
+		}
+
 		$user = $this->user_prompt( $question, $built['context'], $search_query, $page_title );
 
 		$result = $this->llm->complete(
@@ -230,19 +250,7 @@ class OncologyNexus_Ask_Service {
 		);
 
 		if ( is_wp_error( $result ) ) {
-			if ( '' !== $trend_topic ) {
-				return $this->answer_from_web( $question, $external_topic, true, $started, $index_version, true, $trend_topic );
-			}
-			$this->log_error( $question, $result->get_error_message() );
-			return new WP_Error(
-				'onx_ask_provider_error',
-				sprintf(
-					/* translators: %s: provider error. */
-					__( 'The assistant could not reach its language model: %s', 'onx-ask' ),
-					$result->get_error_message()
-				),
-				array( 'status' => 502 )
-			);
+			return $result;
 		}
 
 		$answer  = $this->clean_answer( $result['text'] );
@@ -252,26 +260,13 @@ class OncologyNexus_Ask_Service {
 		$insufficient = preg_match( '/(?:library|context|content)\s+(?:(?:does|do)\s+not\s+(?:contain|provide)|(?:doesn.t|don.t)\s+(?:contain|provide)|(?:is|are)\s+insufficient)|(?:could not|cannot|can.t)\s+(?:find|answer)|not enough information/iu', mb_substr( $lead, 0, 500 ) );
 		// An uncited answer has no verifiable connection to the retrieved library.
 		if ( preg_match( '/^INSUFFICIENT\b/i', $answer ) || $insufficient || ! array_filter( $sources, static function ( $source ) { return ! empty( $source['cited'] ); } ) ) {
-			return $no_library_answer(
-				__( 'I could not find enough information in the site’s library to answer that reliably. Try a more specific question.', 'onx-ask' ),
-				array(),
-				true
-			);
+			return null;
 		}
 
-		$response = $this->answer_payload( $answer, $sources, $question, $index_version, true );
-		if ( $offer_web ) {
-			$follow_up = $this->is_spanish_question( $question )
-				? '¿Qué dicen las fuentes externas sobre este tema?'
-				: __( 'What do external sources say about this topic?', 'onx-ask' );
-			$response['follow_up_questions'] = array_slice( array_unique( array_merge( array( $follow_up ), $response['follow_up_questions'] ) ), 0, 3 );
-		}
-		$response['provider'] = $result['provider'];
-		$response['model'] = $result['model'];
-		$response['search_query'] = $search_query;
-		$response['usage'] = $result['usage'];
+		$result['answer'] = $answer;
+		$result['sources'] = $sources;
 
-		return $this->publish_answer( $response, $question, $chunks, $started, $cache_key );
+		return $result;
 	}
 
 	private function publish_answer( array $response, $question, array $chunks, $started, $cache_key = '' ) {
@@ -308,7 +303,9 @@ class OncologyNexus_Ask_Service {
 	private function is_oncology_topic( $question ) {
 		return (bool) preg_match(
 			'/(*UCP)\b(?:oncolo\p{L}*|c[aá]ncer\p{L}*|tumou?rs?|tumores|melanomas?|leuk[ae]mias?|leucemias?|lymphomas?|linfomas?'
-			. '|carcinomas?|sarcomas?|myelomas?|mielomas?|glioblastomas?|nsclc|sclc|car[- ]t|her2|egfr|kras|brca[12]?|pd[- ]?l1|nct\d{8}|(?-i:ASCO|ESMO|AACR)'
+			. '|carcinomas?|sarcomas?|myelomas?|mielomas?|glioblastomas?|nsclc|sclc|car[- ]t|nct\d{8}|(?-i:ASCO|ESMO|AACR)'
+			. '|her2|egfr|[khn]ras|braf|brca[12]?|pik3ca|tp53|ros1|pd[- ]?l1|msi[- ]?h'
+			. '|ras[\s-]+(?:mutat\p{L}*|genes?|pathway)|(?:mutations?|mutaci[oó]n|mutaciones)\s+(?:(?:in|of|en|de|del)\s+(?:(?:the|el)\s+)?(?:gen(?:e)?\s+)?)?ras'
 			. '|immunotherap\p{L}*|inmunoterapia|chemotherap\p{L}*|quimioterapia|radiotherap\p{L}*|radioterapia|metasta\p{L}*|biomarkers?|biomarcador(?:es)?|progression[- ]free survival|overall survival|adjuvant therapy|targeted therapy)\b/iu',
 			$question
 		);

@@ -161,7 +161,7 @@ class OncologyNexus_Ask_LLM {
 
 		if ( empty( $sources ) ) {
 			$topic = preg_replace(
-				'/(*UCP)^\s*[¿¡]?(?:(?:can you |could you )?(?:explain|define|tell me about)\s+|what (?:is|are)\s+(?!the (?:latest|newest|recent)\b))/iu',
+				'/(*UCP)^\s*[¿¡]?(?:(?:can you |could you )?(?:explain|define|tell me about)\s+|what (?:is|are)\s+(?!the (?:latest|newest|recent)\b)(?:an?\s+)?)/iu',
 				'',
 				$topic
 			);

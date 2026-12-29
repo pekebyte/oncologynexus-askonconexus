@@ -32,6 +32,10 @@ class OncologyNexus_Ask_Retriever {
 
 	/** @var OncologyNexus_Ask_LLM */
 	private $llm;
+	/** @var OncologyNexus_Ask_Content */
+	private $content;
+	/** @var OncologyNexus_Ask_Chunker */
+	private $chunker;
 
 	/** @var string[] */
 	private static $stopwords = array(
@@ -52,12 +56,16 @@ class OncologyNexus_Ask_Retriever {
 		OncologyNexus_Ask_Settings $settings,
 		OncologyNexus_Ask_Embeddings $embeddings,
 		OncologyNexus_Ask_Vector_Store $store,
-		OncologyNexus_Ask_LLM $llm
+		OncologyNexus_Ask_LLM $llm,
+		?OncologyNexus_Ask_Content $content = null,
+		?OncologyNexus_Ask_Chunker $chunker = null
 	) {
 		$this->settings   = $settings;
 		$this->embeddings = $embeddings;
 		$this->store      = $store;
 		$this->llm        = $llm;
+		$this->content    = $content ?? new OncologyNexus_Ask_Content( $settings );
+		$this->chunker    = $chunker ?? new OncologyNexus_Ask_Chunker( $settings );
 	}
 
 	/** Only ambiguous follow-ups and page references need conversation context. */
@@ -202,6 +210,59 @@ class OncologyNexus_Ask_Retriever {
 		$query_vector = $this->embeddings->embed_text( $query );
 		if ( is_wp_error( $query_vector ) ) {
 			$query_vector = array();
+		}
+
+		return $this->rank( $query, $chunks, $args, $query_vector );
+	}
+
+	/** Search published WordPress posts when the indexed passages cannot answer. */
+	public function retrieve_published( $query, array $args ) {
+		$types = $this->settings->post_types();
+		if ( ! empty( $args['post_types'] ) ) {
+			$types = array_values( array_intersect( $types, $args['post_types'] ) );
+		}
+		$words = array_diff( $this->tokenize( $query, true, false ), array(
+			'site', 'library', 'article', 'content', 'cover', 'say', 'oncologynexus', 'define',
+			'qué', 'que', 'es', 'son', 'un', 'una', 'el', 'la', 'lo', 'de', 'del', 'en', 'sobre',
+		) );
+		$search = implode( ' ', array_slice( array_unique( $words ), 0, 6 ) );
+		if ( empty( $types ) || '' === $search ) {
+			return array();
+		}
+
+		$posts = new WP_Query( array(
+			's'                   => $search,
+			'post_type'           => $types,
+			'post_status'         => 'publish',
+			'has_password'        => false,
+			'post__not_in'        => $this->settings->excluded_ids(),
+			'posts_per_page'      => 6,
+			'ignore_sticky_posts' => true,
+			'no_found_rows'       => true,
+		) );
+
+		$chunks = array();
+		foreach ( $posts->posts as $post ) {
+			if ( 'publish' !== $post->post_status || '' !== (string) $post->post_password || ! is_post_publicly_viewable( $post ) || ! $this->content->is_indexable( $post ) ) {
+				continue;
+			}
+			$document = $this->content->build_document( $post );
+			if ( is_wp_error( $document ) ) {
+				continue;
+			}
+			$passages = $this->chunker->chunk( $document['text'], $document );
+			unset( $document['text'] );
+			foreach ( $passages as $passage ) {
+				$chunks[] = array_merge( $document, $passage, array( 'id' => 0, 'embedding' => '', 'embedding_scale' => 1.0 ) );
+			}
+		}
+
+		return $this->rank( $search, $chunks, $args, array() );
+	}
+
+	private function rank( $query, array $chunks, array $args, array $query_vector ) {
+		if ( empty( $chunks ) ) {
+			return array();
 		}
 
 		$query_tokens = array_values( array_unique( $this->tokenize( $query ) ) );
@@ -555,9 +616,10 @@ class OncologyNexus_Ask_Retriever {
 	/**
 	 * @param string $text       Text.
 	 * @param bool   $remove_stop Remove stopwords.
+	 * @param bool   $stem        Reduce words to stems for ranking.
 	 * @return string[]
 	 */
-	public function tokenize( $text, $remove_stop = true ) {
+	public function tokenize( $text, $remove_stop = true, $stem = true ) {
 		$text = $this->normalize_text( $text );
 		$text = str_replace( array( '’', '‘', "'" ), '', $text );
 		$words = preg_split( '/[^\p{L}\p{N}]+/u', $text );
@@ -571,7 +633,7 @@ class OncologyNexus_Ask_Retriever {
 			if ( $remove_stop && in_array( $word, self::$stopwords, true ) ) {
 				continue;
 			}
-			$out[] = $this->stem( $word );
+			$out[] = $stem ? $this->stem( $word ) : $word;
 		}
 
 		return $out;

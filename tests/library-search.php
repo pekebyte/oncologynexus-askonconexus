@@ -17,8 +17,15 @@ function get_option( $key, $default = false ) { return $GLOBALS['onx_test_option
 function update_option( $key, $value, ...$args ) { $GLOBALS['onx_test_options'][ $key ] = $value; }
 function delete_option( $key ) { unset( $GLOBALS['onx_test_options'][ $key ] ); }
 function get_bloginfo( $key ) { return 'Test library'; }
-function get_the_title( $id ) { return 'EGFR lung cancer'; }
+function get_the_title( $post ) { return $post instanceof WP_Post ? $post->post_title : 'EGFR lung cancer'; }
 function get_post_type_object( $type ) { return null; }
+function get_post( $post ) { return $post instanceof WP_Post ? $post : null; }
+function get_permalink( $post ) { return 'https://example.test/ras-glossary/'; }
+function get_post_time( ...$args ) { return '2026-11-30'; }
+function get_post_meta( ...$args ) { return array(); }
+function get_object_taxonomies( ...$args ) { return array(); }
+function wp_make_link_relative( $url ) { return parse_url( $url, PHP_URL_PATH ); }
+function is_post_publicly_viewable( $post ) { return 'publish' === $post->post_status; }
 function wp_strip_all_tags( $value ) { return strip_tags( $value ); }
 function wp_json_encode( $value ) { return json_encode( $value ); }
 function wp_parse_url( $url, $component ) { return parse_url( $url, $component ); }
@@ -33,6 +40,29 @@ class WP_Error {
 	public function get_error_data() { return $this->data; }
 }
 
+class WP_Post {
+	public $ID = 3;
+	public $post_type = 'glossary_term';
+	public $post_status = 'publish';
+	public $post_password = '';
+	public $post_title = 'RAS mutation glossary entry';
+	public $post_content = '<p>Published glossary passage about the RAS biomarker.</p>';
+	public $post_excerpt = '';
+	public $post_author = 0;
+	public $post_modified_gmt = '2026-11-30 00:00:00';
+}
+class WP_Query {
+	public static $results = array();
+	public static $args = array();
+	public static $calls = 0;
+	public $posts;
+	public function __construct( $args ) {
+		++self::$calls;
+		self::$args = $args;
+		$this->posts = self::$results;
+	}
+}
+
 class OncologyNexus_Ask_Settings {
 	public $configured = true;
 	public $web_search_enabled = true;
@@ -45,6 +75,8 @@ class OncologyNexus_Ask_Settings {
 	public function is_enabled() { return true; }
 	public function is_configured() { return $this->configured; }
 	public function suggested_questions() { return array(); }
+	public function post_types() { return array( 'post', 'glossary_term' ); }
+	public function excluded_ids() { return array( 99 ); }
 }
 class OncologyNexus_Ask_Security {
 	public function sanitize_question( $q ) { return $q; }
@@ -105,6 +137,7 @@ class Test_Ask_LLM extends OncologyNexus_Ask_LLM {
 	public $rewrite_calls = 0;
 	public $rewrite_result = null;
 	public $answer_input = '';
+	public $published_answer = null;
 	public function sanitize_messages( array $messages ) { return $messages; }
 	public function complete_simple( $system, $user, array $args = array() ) {
 		++$this->rewrite_calls;
@@ -114,10 +147,13 @@ class Test_Ask_LLM extends OncologyNexus_Ask_LLM {
 	public function complete( $system, array $messages, array $args = array() ) {
 		++$this->calls;
 		$this->answer_input = $messages[0]['content'];
-		return array( 'text' => $this->answer, 'provider' => 'test', 'model' => 'test', 'usage' => array() );
+		$answer = null !== $this->published_answer && false !== strpos( $this->answer_input, '/ras-glossary/' ) ? $this->published_answer : $this->answer;
+		return array( 'text' => $answer, 'provider' => 'test', 'model' => 'test', 'usage' => array() );
 	}
 }
 
+require __DIR__ . '/../includes/class-onx-ask-content.php';
+require __DIR__ . '/../includes/class-onx-ask-chunker.php';
 require __DIR__ . '/../includes/class-onx-ask-retriever.php';
 require __DIR__ . '/../includes/class-onx-ask-service.php';
 
@@ -211,8 +247,10 @@ OncologyNexus_Ask_HTTP::$response = array(
 );
 $web_calls = OncologyNexus_Ask_HTTP::$calls;
 $reads = $store->reads;
+$published_reads = WP_Query::$calls;
 $response = $service->ask( array( 'question' => 'What are the latest developments in BRCA research?' ) );
 check( 'test' === $response['provider'] && $store->reads > $reads && OncologyNexus_Ask_HTTP::$calls === $web_calls, 'A current oncology question uses a grounded library answer first.' );
+check( WP_Query::$calls === $published_reads, 'A supported indexed answer skips the direct WordPress search.' );
 check( 'What do external sources say about this topic?' === $response['follow_up_questions'][0], 'Grounded library answers invite a conversational external follow-up.' );
 
 $reads = $store->reads;
@@ -226,6 +264,51 @@ foreach ( array( 'INSUFFICIENT', 'Unsupported claim with a mismatched citation [
 	$response = $service->ask( array( 'question' => 'What does BRCA testing measure?' ) );
 	check( 'grok' === $response['provider'] && false === strpos( $response['answer'], $answer ), 'A library response without supporting citations is replaced with cited external evidence.' );
 }
+
+$llm->answer = 'INSUFFICIENT';
+$store->similarity = 0.8;
+foreach ( array( 'what is a RAS mutation?', '¿Qué es una mutación en RAS?', 'What is an NRAS mutation?', 'What is BRAF V600E?' ) as $question ) {
+	$generation_calls = $llm->calls;
+	$response = $service->ask( array( 'question' => $question ) );
+	check( $llm->calls > $generation_calls && 'grok' === $response['provider'] && $source === $response['sources'][0]['url'], 'Biomarker definitions use cited external evidence when related library passages are insufficient: ' . $question );
+}
+$store->similarity = 0.1;
+
+$glossary = new WP_Post();
+WP_Query::$results = array( $glossary );
+$llm->published_answer = 'The published glossary explains the biomarker. [1]';
+$store->similarity = 0.8;
+$web_calls = OncologyNexus_Ask_HTTP::$calls;
+$generation_calls = $llm->calls;
+$ras_question = 'what is a RAS mutation?';
+$response = $service->ask( array( 'question' => $ras_question, 'post_types' => array( 'glossary_term' ) ) );
+check( $llm->calls === $generation_calls + 2 && 3 === $response['sources'][0]['post_id'] && $response['sources'][0]['cited'], 'An insufficient indexed answer retries with the published glossary and cites it.' );
+check( OncologyNexus_Ask_HTTP::$calls === $web_calls && 'ras mutation' === WP_Query::$args['s'], 'The direct search uses the biomarker terms and precedes external sources.' );
+check( array( 'glossary_term' ) === WP_Query::$args['post_type'] && 'publish' === WP_Query::$args['post_status'] && ! WP_Query::$args['has_password'] && array( 99 ) === WP_Query::$args['post__not_in'], 'The WordPress search respects post types, publication status, password protection and exclusions.' );
+
+$store->chunk_count = 0;
+$settings->web_search_enabled = false;
+$response = $service->ask( array( 'question' => $ras_question ) );
+check( ! $response['index_ready'] && 3 === $response['sources'][0]['post_id'], 'Published pages remain available with an empty index and external search off.' );
+
+$draft = clone $glossary;
+$draft->post_status = 'draft';
+$protected = clone $glossary;
+$protected->post_password = 'protected';
+WP_Query::$results = array( $draft, $protected );
+$generation_calls = $llm->calls;
+$response = $service->ask( array( 'question' => $ras_question ) );
+check( empty( $response['sources'] ) && $llm->calls === $generation_calls, 'Draft and password-protected pages never reach the model.' );
+
+WP_Query::$results = array( $glossary );
+$llm->published_answer = 'INSUFFICIENT';
+$settings->web_search_enabled = true;
+$response = $service->ask( array( 'question' => $ras_question ) );
+check( 'grok' === $response['provider'] && $source === $response['sources'][0]['url'], 'External research still runs when the published passages cannot answer.' );
+WP_Query::$results = array();
+$llm->published_answer = null;
+$store->chunk_count = 2;
+$store->similarity = 0.1;
 
 $history = array(
 	array( 'role' => 'user', 'content' => 'Explain BRCA testing' ),
@@ -244,7 +327,7 @@ check( 'grok' === $response['provider'] && $store->reads === $reads && false ===
 $llm->rewrite_result = null;
 
 $web_calls = OncologyNexus_Ask_HTTP::$calls;
-foreach ( array( 'What are the latest findings in this BRCA study?', 'What recent BRCA news has this site covered?', 'Explain BRCA without using external sources', 'What is the latest football news?' ) as $question ) {
+foreach ( array( 'What are the latest findings in this BRCA study?', 'What recent BRCA news has this site covered?', 'Explain BRCA without using external sources', 'What does the library say about RAS mutations?', 'What is RAS networking?', 'What is the latest football news?' ) as $question ) {
 	$response = $service->ask( array( 'question' => $question, 'current_post_id' => 1 ) );
 	check( empty( $response['sources'] ) && OncologyNexus_Ask_HTTP::$calls === $web_calls, 'Site-scoped and unrelated questions stay outside external oncology search: ' . $question );
 }
@@ -317,6 +400,9 @@ $llm->answer = 'The supplied publication defines the condition. [1]';
 $response = $service->ask( array( 'question' => 'What is glioblastoma?' ) );
 check( 'https://pubmed.ncbi.nlm.nih.gov/12345678/' === $response['sources'][0]['url'], 'General oncology questions can also fall back to a retrieved publication.' );
 check( false !== strpos( urldecode( OncologyNexus_Ask_HTTP::$get_request ), '(glioblastoma) AND SRC:MED' ), 'A conversational definition question searches the topic in the literature.' );
+$response = $service->ask( array( 'question' => 'what is a RAS mutation?' ) );
+check( 'https://pubmed.ncbi.nlm.nih.gov/12345678/' === $response['sources'][0]['url'], 'The original RAS question can use a cited publication when web search fails.' );
+check( false !== strpos( urldecode( OncologyNexus_Ask_HTTP::$get_request ), '(RAS mutation) AND SRC:MED' ), 'The RAS publication search keeps the full biomarker phrase.' );
 $web_calls = OncologyNexus_Ask_HTTP::$calls;
 
 $settings->web_search_enabled = false;

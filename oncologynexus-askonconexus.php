@@ -3,7 +3,7 @@
  * Plugin Name:       OncologyNexus - Ask Onconexus
  * Plugin URI:        https://oncologynexus.com/
  * Description:       Retrieval-augmented generation (RAG) assistant for the headless Next.js frontend. Indexes every published piece of site content, retrieves the most relevant passages with hybrid dense + lexical search, and answers questions through OpenAI, Anthropic Claude or Google Gemini with inline citations.
- * Version:           1.2.5
+ * Version:           1.2.6
  * Requires at least: 6.2
  * Requires PHP:      7.4
  * Author:            Pedro Molina
@@ -34,7 +34,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'ONX_ASK_VERSION', '1.2.5' );
+define( 'ONX_ASK_VERSION', '1.2.6' );
 define( 'ONX_ASK_FILE', __FILE__ );
 define( 'ONX_ASK_DIR', plugin_dir_path( __FILE__ ) );
 define( 'ONX_ASK_URL', plugin_dir_url( __FILE__ ) );
@@ -126,7 +126,7 @@ final class OncologyNexus_Ask {
 		$this->embeddings = new OncologyNexus_Ask_Embeddings( $this->settings );
 		$this->store      = new OncologyNexus_Ask_Vector_Store();
 		$this->llm        = new OncologyNexus_Ask_LLM( $this->settings );
-		$this->retriever  = new OncologyNexus_Ask_Retriever( $this->settings, $this->embeddings, $this->store, $this->llm );
+		$this->retriever  = new OncologyNexus_Ask_Retriever( $this->settings, $this->embeddings, $this->store, $this->llm, $this->content, $this->chunker );
 		$this->trends     = new OncologyNexus_Ask_Trends( $this->settings, $this->retriever );
 		$this->indexer    = new OncologyNexus_Ask_Indexer( $this->settings, $this->content, $this->chunker, $this->embeddings, $this->store );
 		$this->security   = new OncologyNexus_Ask_Security( $this->settings );
