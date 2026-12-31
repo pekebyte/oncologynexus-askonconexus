@@ -113,6 +113,47 @@ class OncologyNexus_Ask_Embeddings {
 		return isset( $result[0] ) ? $result[0] : new WP_Error( 'onx_ask_empty_embedding', __( 'The provider returned no embedding.', 'onx-ask' ) );
 	}
 
+	/** Describe a query embedding for the parallel evidence lookup. */
+	public function query_request( $text ) {
+		$config = $this->settings->embedding_config();
+		$provider = $config['provider'];
+		if ( 'local' === $provider || '' === ( $key = $this->settings->api_key( $provider ) ) ) {
+			return array();
+		}
+		if ( 'gemini' === $provider ) {
+			$base = $this->normalize_base( $provider, $this->settings->get( 'gemini_base_url', 'https://generativelanguage.googleapis.com/v1beta' ) );
+			$model = $this->normalize_gemini_model( $config['model'] );
+			$url = $base . '/models/' . rawurlencode( $model ) . ':batchEmbedContents';
+			$input = array( 'model' => 'models/' . $model, 'content' => array( 'parts' => array( array( 'text' => $text ) ) ) );
+			if ( $config['dimensions'] > 0 ) {
+				$input['outputDimensionality'] = (int) $config['dimensions'];
+			}
+			$body = array( 'requests' => array( $input ) );
+			$headers = array( 'x-goog-api-key' => $key );
+		} else {
+			$base = $this->normalize_base( $provider, $this->settings->get( 'openai_base_url', 'https://api.openai.com/v1' ) );
+			$url = $base . '/embeddings';
+			$body = array( 'model' => $config['model'], 'input' => array( $text ) );
+			if ( $config['dimensions'] > 0 && false !== strpos( $config['model'], 'text-embedding-3' ) ) {
+				$body['dimensions'] = (int) $config['dimensions'];
+			}
+			$headers = array( 'Authorization' => 'Bearer ' . $key );
+		}
+		// Compatible gateways keep their existing single-request fallback behavior.
+		if ( ! in_array( wp_parse_url( $url, PHP_URL_HOST ), array( 'generativelanguage.googleapis.com', 'api.openai.com' ), true ) ) {
+			return array();
+		}
+		return array( 'url' => $url, 'headers' => $headers, 'body' => $body, 'timeout' => 8 );
+	}
+
+	public function query_vector( $result ) {
+		if ( ! is_array( $result ) ) {
+			return array();
+		}
+		$values = $result['embeddings'][0]['values'] ?? $result['embedding']['values'] ?? $result['data'][0]['embedding'] ?? array();
+		return is_array( $values ) && $values ? $this->normalize( array_map( 'floatval', $values ) ) : array();
+	}
+
 	/**
 	 * Provider / model / dimensions signature used in document hashes.
 	 *

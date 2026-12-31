@@ -302,15 +302,10 @@ class OncologyNexus_Ask_Admin {
 						</datalist>
 					</div>
 
-					<div class="onx-ask-field">
-						<label for="onx-temperature"><?php esc_html_e( 'Temperature', 'onx-ask' ); ?></label>
-						<input type="number" id="onx-temperature" step="0.05" min="0" max="2" name="<?php echo esc_attr( $this->field_name( 'temperature' ) ); ?>" value="<?php echo esc_attr( (string) $this->settings->get( 'temperature' ) ); ?>" class="small-text">
-						<p class="description"><?php esc_html_e( '0.1–0.3 keeps answers grounded and repeatable.', 'onx-ask' ); ?></p>
-					</div>
 
 					<div class="onx-ask-field">
 						<label for="onx-max-tokens"><?php esc_html_e( 'Max output tokens', 'onx-ask' ); ?></label>
-						<input type="number" id="onx-max-tokens" min="64" max="8192" name="<?php echo esc_attr( $this->field_name( 'max_output_tokens' ) ); ?>" value="<?php echo esc_attr( (string) $this->settings->get( 'max_output_tokens' ) ); ?>" class="small-text">
+						<input type="number" id="onx-max-tokens" min="1200" max="8192" name="<?php echo esc_attr( $this->field_name( 'max_output_tokens' ) ); ?>" value="<?php echo esc_attr( (string) max( 1200, (int) $this->settings->get( 'max_output_tokens' ) ) ); ?>" class="small-text">
 					</div>
 				</div>
 
@@ -393,7 +388,12 @@ class OncologyNexus_Ask_Admin {
 							<input type="checkbox" name="<?php echo esc_attr( $this->field_name( 'web_search_enabled' ) ); ?>" value="1" <?php checked( 1, (int) $this->settings->get( 'web_search_enabled', true ) ); ?>>
 							<span><?php esc_html_e( 'Enable web search in chat', 'onx-ask' ); ?></span>
 						</label>
-						<p class="description"><?php esc_html_e( 'Tries Grok Web Search for general oncology questions when the library cannot support an answer, and when users ask for external sources. xAI search and token charges apply.', 'onx-ask' ); ?></p>
+						<p class="description"><?php esc_html_e( 'Checks outside records alongside the site library for general questions and when an on-page answer needs verification. xAI search and token charges apply.', 'onx-ask' ); ?></p>
+					</div>
+					<div class="onx-ask-field">
+						<label for="onx-web-blocklist"><?php esc_html_e( 'External search blocked domains', 'onx-ask' ); ?></label>
+						<textarea id="onx-web-blocklist" name="<?php echo esc_attr( $this->field_name( 'web_search_blocklist' ) ); ?>" rows="3" class="regular-text"><?php echo esc_textarea( (string) $this->settings->get( 'web_search_blocklist' ) ); ?></textarea>
+						<p class="description"><?php esc_html_e( 'Enter domains separated by commas or new lines. Each entry also blocks its subdomains.', 'onx-ask' ); ?></p>
 					</div>
 					<div class="onx-ask-field">
 						<label for="onx-grok-model"><?php esc_html_e( 'Grok model for X Search and Web Search', 'onx-ask' ); ?></label>
@@ -466,14 +466,6 @@ class OncologyNexus_Ask_Admin {
 				<div class="onx-ask-grid">
 					<div class="onx-ask-field">
 						<label class="onx-ask-switch">
-							<input type="hidden" name="<?php echo esc_attr( $this->field_name( 'enable_query_rewrite' ) ); ?>" value="0">
-							<input type="checkbox" name="<?php echo esc_attr( $this->field_name( 'enable_query_rewrite' ) ); ?>" value="1" <?php checked( 1, (int) $this->settings->get( 'enable_query_rewrite', true ) ); ?>>
-							<span><?php esc_html_e( 'Conversation-aware query rewrite', 'onx-ask' ); ?></span>
-						</label>
-						<p class="description"><?php esc_html_e( 'One small LLM call turns follow-ups into standalone search queries. Disable to save latency/cost.', 'onx-ask' ); ?></p>
-					</div>
-					<div class="onx-ask-field">
-						<label class="onx-ask-switch">
 							<input type="hidden" name="<?php echo esc_attr( $this->field_name( 'enable_answer_cache' ) ); ?>" value="0">
 							<input type="checkbox" name="<?php echo esc_attr( $this->field_name( 'enable_answer_cache' ) ); ?>" value="1" <?php checked( 1, (int) $this->settings->get( 'enable_answer_cache', true ) ); ?>>
 							<span><?php esc_html_e( 'Cache repeated answers', 'onx-ask' ); ?></span>
@@ -524,11 +516,6 @@ class OncologyNexus_Ask_Admin {
 					<textarea id="onx-disclaimer" name="<?php echo esc_attr( $this->field_name( 'disclaimer' ) ); ?>" rows="2" class="large-text"><?php echo esc_textarea( (string) $this->settings->get( 'disclaimer' ) ); ?></textarea>
 				</div>
 
-				<div class="onx-ask-field">
-					<label for="onx-system-prompt"><?php esc_html_e( 'System prompt override (optional)', 'onx-ask' ); ?></label>
-					<textarea id="onx-system-prompt" name="<?php echo esc_attr( $this->field_name( 'system_prompt' ) ); ?>" rows="6" class="large-text" placeholder="<?php esc_attr_e( 'Leave blank to use the built-in grounded prompt.', 'onx-ask' ); ?>"><?php echo esc_textarea( (string) $this->settings->get( 'system_prompt' ) ); ?></textarea>
-					<p class="description"><?php esc_html_e( 'Placeholders: {brand}, {site}, {date}. Citation and anti-injection rules are always appended.', 'onx-ask' ); ?></p>
-				</div>
 
 				<div class="onx-ask-grid">
 					<div class="onx-ask-field">

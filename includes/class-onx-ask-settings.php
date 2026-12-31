@@ -35,7 +35,6 @@ class OncologyNexus_Ask_Settings {
 			'brand_name'              => 'Ask OncoNexus',
 			'disclaimer'              => 'Educational content only — not medical advice. Always consult a qualified clinician.',
 			'suggested_questions'     => "What are the latest advances in KRAS G12C inhibitors?\nWhich articles cover PD-L1 testing in NSCLC?\nSummarize recent conference highlights on CAR-T therapy.",
-			'system_prompt'           => '',
 			'ad_code'                 => '',
 			'leaderboard_ad_code'     => '',
 
@@ -43,7 +42,7 @@ class OncologyNexus_Ask_Settings {
 			'chat_provider'           => 'openai',
 			'chat_model'              => 'gpt-4o-mini',
 			'temperature'             => 0.2,
-			'max_output_tokens'       => 900,
+			'max_output_tokens'       => 1200,
 
 			// Embeddings.
 			'embedding_provider'      => 'openai',
@@ -56,6 +55,7 @@ class OncologyNexus_Ask_Settings {
 			'gemini_api_key'          => '',
 			'grok_api_key'            => '',
 			'web_search_enabled'      => true,
+			'web_search_blocklist'    => '',
 			'trends_enabled'          => true,
 			'trends_refresh_minutes'  => 60,
 			'grok_trends_model'       => 'grok-4.7',
@@ -82,7 +82,6 @@ class OncologyNexus_Ask_Settings {
 			'lexical_weight'          => 0.35,
 			'recency_weight'          => 0.05,
 			'mmr_lambda'              => 0.70,
-			'enable_query_rewrite'    => true,
 
 			// Answer cache.
 			'enable_answer_cache'     => true,
@@ -215,7 +214,7 @@ class OncologyNexus_Ask_Settings {
 			'provider'    => $provider,
 			'model'       => (string) $this->get( 'chat_model', 'gpt-4o-mini' ),
 			'temperature' => (float) $this->get( 'temperature', 0.2 ),
-			'max_tokens'  => (int) $this->get( 'max_output_tokens', 900 ),
+			'max_tokens'  => (int) $this->get( 'max_output_tokens', 1200 ),
 		);
 	}
 
@@ -415,11 +414,14 @@ class OncologyNexus_Ask_Settings {
 			}
 		}
 
-		$booleans = array( 'enabled', 'trends_enabled', 'enable_query_rewrite', 'enable_answer_cache', 'enable_logging', 'delete_data' );
+		$booleans = array( 'enabled', 'trends_enabled', 'enable_answer_cache', 'enable_logging', 'delete_data' );
 		foreach ( $booleans as $key ) {
 			$out[ $key ] = ! empty( $input[ $key ] );
 		}
 		$out['web_search_enabled'] = isset( $input['web_search_enabled'] ) ? ! empty( $input['web_search_enabled'] ) : $current['web_search_enabled'];
+		if ( isset( $input['web_search_blocklist'] ) && is_string( $input['web_search_blocklist'] ) ) {
+			$out['web_search_blocklist'] = implode( "\n", OncologyNexus_Ask_External::normalize_domains( $input['web_search_blocklist'] ) );
+		}
 
 		$text_fields = array(
 			'brand_name',
@@ -458,13 +460,12 @@ class OncologyNexus_Ask_Settings {
 		}
 
 		$out['disclaimer']      = isset( $input['disclaimer'] ) ? wp_kses_post( (string) $input['disclaimer'] ) : $current['disclaimer'];
-		$out['system_prompt']   = isset( $input['system_prompt'] ) ? sanitize_textarea_field( (string) $input['system_prompt'] ) : $current['system_prompt'];
 		$out['suggested_questions'] = isset( $input['suggested_questions'] ) ? sanitize_textarea_field( (string) $input['suggested_questions'] ) : $current['suggested_questions'];
 
 		$numbers = array(
 			'trends_refresh_minutes' => array( 15, 1440, 'int' ),
 			'temperature'          => array( 0, 2, 'float' ),
-			'max_output_tokens'    => array( 64, 8192, 'int' ),
+			'max_output_tokens'    => array( 1200, 8192, 'int' ),
 			'embedding_dimensions' => array( 0, 4096, 'int' ),
 			'chunk_size'           => array( 400, 8000, 'int' ),
 			'chunk_overlap'        => array( 0, 0.5, 'float' ),

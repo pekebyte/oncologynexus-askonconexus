@@ -368,7 +368,7 @@ class OncologyNexus_Ask_REST {
 				$turns[] = array(
 					'turn_id'  => $turn_id,
 					'question' => $question,
-					'response' => array_intersect_key( $result, array_flip( array( 'answer', 'sources', 'follow_up_questions', 'refused', 'retryable' ) ) ),
+					'response' => array_intersect_key( $result, array_flip( array( 'answer', 'sources', 'further_reading', 'follow_up_questions', 'refused', 'retryable' ) ) ),
 				);
 				if ( ! OncologyNexus_Ask_Conversations::save( $account, $session_id, $post_id, $turns ) ) {
 					return $this->error_response( OncologyNexus_Ask_Conversations::storage_error() );

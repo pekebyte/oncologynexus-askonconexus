@@ -2,9 +2,8 @@
 /**
  * Small JSON HTTP client used by the LLM and embedding providers.
  *
- * All provider calls go through WordPress' HTTP API so proxies, TLS settings and
- * the `http_request_args` filters of the host work as expected. Requests are
- * retried on transient provider errors (429 / 5xx) with a short backoff.
+ * Single provider calls use the WordPress HTTP API. Independent retrieval calls
+ * can use the WordPress Requests batch transport.
  */
 
 if ( ! defined( 'ABSPATH' ) ) {
@@ -53,6 +52,93 @@ class OncologyNexus_Ask_HTTP {
 		);
 
 		return self::request( 'GET', $url, $args, $retries );
+	}
+
+	/** Run independent provider requests together on hosts with the Requests cURL transport. */
+	public static function request_many( array $requests, ?callable $on_complete = null ) {
+		$responses = array();
+		if ( count( $requests ) < 2 || ! function_exists( 'curl_multi_init' ) || ! class_exists( '\WpOrg\Requests\Requests' )
+			|| ( new WP_HTTP_Proxy() )->is_enabled() || has_filter( 'http_request_args' ) || has_filter( 'pre_http_request' )
+			|| has_filter( 'http_api_curl' ) || has_filter( 'http_response' ) || has_filter( 'https_ssl_verify' ) ) {
+			foreach ( $requests as $name => $request ) {
+				$is_post = isset( $request['body'] );
+				$args = array(
+					'timeout' => $request['timeout'], 'redirection' => 0, 'reject_unsafe_urls' => true,
+					'limit_response_size' => 2097152, 'headers' => $request['headers'] ?? array(),
+				);
+				if ( $is_post ) {
+					$args['headers']['Content-Type'] = 'application/json';
+					$args['body'] = wp_json_encode( $request['body'] );
+					$args['data_format'] = 'body';
+				}
+				$responses[ $name ] = self::request( $is_post ? 'POST' : 'GET', $request['url'], $args, 0 );
+				if ( $on_complete ) {
+					$on_complete( $name, $responses[ $name ] );
+				}
+			}
+			return $responses;
+		}
+
+		$batch = array();
+		$http = _wp_http_get_object();
+		foreach ( $requests as $name => $request ) {
+			$url = $request['url'];
+			if ( 0 !== strpos( $url, 'https://' ) || ! wp_http_validate_url( $url ) || $http->block_request( $url ) ) {
+				$responses[ $name ] = new WP_Error( 'onx_ask_http_blocked' );
+				continue;
+			}
+			$post = isset( $request['body'] );
+			$headers = $request['headers'] ?? array();
+			$headers['Accept'] = 'application/json';
+			if ( $post ) {
+				$headers['Content-Type'] = 'application/json';
+			}
+			$timeout = max( 5, (int) apply_filters( 'onx_ask_http_timeout', $request['timeout'], $url ) );
+			$batch[ $name ] = array(
+				'url' => $url, 'type' => $post ? 'POST' : 'GET', 'headers' => $headers,
+				'data' => $post ? wp_json_encode( $request['body'] ) : array(),
+				'options' => array(
+					'timeout' => $timeout, 'connect_timeout' => min( 5, $timeout ),
+					'verify' => ABSPATH . WPINC . '/certificates/ca-bundle.crt',
+					'follow_redirects' => false, 'redirects' => 0, 'max_bytes' => 2097152,
+				),
+			);
+		}
+		if ( empty( $batch ) ) {
+			return $responses;
+		}
+
+		$started = microtime( true );
+		try {
+			$options = array();
+			if ( $on_complete ) {
+				$options['hooks'] = new \WpOrg\Requests\Hooks();
+				$options['complete'] = static function ( $response, $name ) use ( $on_complete ) {
+					$data = $response instanceof \WpOrg\Requests\Response && $response->success ? json_decode( $response->body, true ) : null;
+					$on_complete( $name, $data );
+				};
+			}
+			$results = \WpOrg\Requests\Requests::request_multiple( $batch, $options );
+		} catch ( \WpOrg\Requests\Exception $exception ) {
+			$results = array_fill_keys( array_keys( $batch ), $exception );
+		}
+		foreach ( $batch as $name => $request ) {
+			$result = $results[ $name ] ?? null;
+			if ( ! $result instanceof \WpOrg\Requests\Response ) {
+				$diagnostics = array(
+					'transport_code' => $result instanceof \WpOrg\Requests\Exception ? sanitize_key( $result->getType() ) : 'missing_response',
+					'elapsed_ms' => (int) round( ( microtime( true ) - $started ) * 1000 ),
+					'timeout_s' => $request['options']['timeout'],
+				);
+				$responses[ $name ] = new WP_Error( 'onx_ask_http_error', '', $diagnostics );
+			} elseif ( ! $result->success ) {
+				$responses[ $name ] = new WP_Error( 'onx_ask_provider_error', '', array( 'status' => (int) $result->status_code ) );
+			} else {
+				$data = json_decode( $result->body, true );
+				$responses[ $name ] = is_array( $data ) ? $data : new WP_Error( 'onx_ask_bad_json' );
+			}
+		}
+		return $responses;
 	}
 
 	/**
