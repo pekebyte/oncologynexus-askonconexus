@@ -68,11 +68,20 @@ class OncologyNexus_Ask_Retriever {
 		$this->chunker    = $chunker ?? new OncologyNexus_Ask_Chunker( $settings );
 	}
 
+	/** The frontend's article, video and podcast starters refer to the open page. */
+	public function is_page_question( $question ) {
+		$text = rtrim( trim( $question ), '?.!' );
+		return (bool) preg_match( '/^(?:what are the key takeaways|where do the experts disagree|what factors guide treatment selection|what were the main discussion points|what data support these conclusions|how could this change clinical practice|summari[sz]e this(?: (?:article|video|podcast|page|post))?)$/iu', $text );
+	}
+
 	/** Only ambiguous follow-ups and page references need conversation context. */
 	public function needs_context( $question ) {
+		if ( $this->is_page_question( $question ) ) {
+			return true;
+		}
 		$text = trim( preg_replace( '/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/u', '', (string) $question ) );
 		if ( preg_match( '/\b(?:(?:este|ese) tema|(?:this|that|current)\s+(?:article|video|podcast|page|post|study|trial)|(?:este|esta|ese|esa)\s+(?:artículo|articulo|vídeo|video|podcast|página|pagina|estudio|ensayo))\b/iu', $text ) ) { return true; }
-		if ( preg_match( '/^(?:why|why not|tell me more|go on|continue|summari[sz]e(?: this)?|summary|what are the key takeaways|where do the experts disagree|what factors guide treatment selection|what were the main discussion points|res[uú]melo|resume|resumen|por qu[eé]|cu[eé]ntame m[aá]s|any (?:updates?|new (?:research|evidence|studies|data))|what(?:.s| is) new|what are the (?:side effects|risks|benefits|treatment options)|can you (?:elaborate|go into more detail))$/iu', $text ) ) { return true; }
+		if ( preg_match( '/^(?:why|why not|tell me more|go on|continue|summari[sz]e|summary|res[uú]melo|resume|resumen|por qu[eé]|cu[eé]ntame m[aá]s|any (?:updates?|new (?:research|evidence|studies|data))|what(?:.s| is) new|what are the (?:side effects|risks|benefits|treatment options)|can you (?:elaborate|go into more detail))$/iu', $text ) ) { return true; }
 		return (bool) preg_match(
 			'/\b(?:it|its|they|them|their|this|that|these|those|eso|ello|ellos|ellas|estos|estas)\b|^(?:and\b|what about\b|how about\b|y\b)/iu',
 			$text
@@ -243,21 +252,46 @@ class OncologyNexus_Ask_Retriever {
 
 		$chunks = array();
 		foreach ( $posts->posts as $post ) {
-			if ( 'publish' !== $post->post_status || '' !== (string) $post->post_password || ! is_post_publicly_viewable( $post ) || ! $this->content->is_indexable( $post ) ) {
-				continue;
-			}
-			$document = $this->content->build_document( $post );
-			if ( is_wp_error( $document ) ) {
-				continue;
-			}
-			$passages = $this->chunker->chunk( $document['text'], $document );
-			unset( $document['text'] );
-			foreach ( $passages as $passage ) {
-				$chunks[] = array_merge( $document, $passage, array( 'id' => 0, 'embedding' => '', 'embedding_scale' => 1.0 ) );
-			}
+			$chunks = array_merge( $chunks, $this->published_chunks( $post ) );
 		}
 
 		return $this->rank( $search, $chunks, $args, array() );
+	}
+
+	/** Cover the open page from beginning to end without a library relevance gate. */
+	public function retrieve_current_post( $post_id, array $args ) {
+		$post = get_post( $post_id );
+		if ( ! $post instanceof WP_Post || ( ! empty( $args['post_types'] ) && ! in_array( $post->post_type, $args['post_types'], true ) ) ) {
+			return array();
+		}
+		$chunks = $this->published_chunks( $post );
+		$limit = max( 1, (int) $args['context_chunks'] );
+		$count = count( $chunks );
+		if ( $count <= $limit ) {
+			return $chunks;
+		}
+		$selected = array();
+		for ( $i = 0; $i < $limit; ++$i ) {
+			$selected[] = $chunks[ (int) round( $i * ( $count - 1 ) / max( 1, $limit - 1 ) ) ];
+		}
+		return $selected;
+	}
+
+	private function published_chunks( WP_Post $post ) {
+		if ( 'publish' !== $post->post_status || '' !== (string) $post->post_password || ! is_post_publicly_viewable( $post ) || ! $this->content->is_indexable( $post ) ) {
+			return array();
+		}
+		$document = $this->content->build_document( $post );
+		if ( is_wp_error( $document ) ) {
+			return array();
+		}
+		$passages = $this->chunker->chunk( $document['text'], $document );
+		unset( $document['text'] );
+		$chunks = array();
+		foreach ( $passages as $passage ) {
+			$chunks[] = array_merge( $document, $passage, array( 'id' => 0, 'embedding' => '', 'embedding_scale' => 1.0, 'score' => 0.0 ) );
+		}
+		return $chunks;
 	}
 
 	private function rank( $query, array $chunks, array $args, array $query_vector ) {

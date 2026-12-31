@@ -437,11 +437,17 @@ Rebuild/redeploy the frontend after changing public environment variables.
 
 The browser sends `{ ask_session_id, question, mode, page }` where `mode` is
 `general` or `article` and `page.post_id` identifies the current article, video or
-podcast. Both modes search the indexed site library. Article mode validates the
-published, unprotected current post and uses its title to resolve references such
-as "summarize this article"; unrelated questions keep their own topic. Its ID is
-included in answer cache keys and session history stays isolated by article.
-Query rewriting must be enabled to resolve references to the current page.
+podcast. Article mode validates the published, unprotected current post. Starter
+questions such as "What were the main discussion points?" and "Summarize this
+article" use passages directly from that post, even when it is absent from the
+index. Standalone questions use the general library search. Other ambiguous
+follow-ups can use the page title when query rewriting is enabled. Library answer
+cache keys include the post ID, and session history stays isolated by article.
+The model's assembled library prompt uses the configured context budget, with
+the latest question included separately from the retrieved passage text.
+If the model reaches its output token limit, Ask retries a grounded site answer
+once with a shorter format and the configured token budget. A second truncation
+returns a response-limit message so partial text is kept out of the transcript.
 
 Candidates need a lexical match or a raw cosine similarity of at least 0.35
 (adjustable with `onx_ask_min_dense_similarity`) before relative ranking. When

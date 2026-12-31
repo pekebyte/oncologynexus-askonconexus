@@ -14,6 +14,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class OncologyNexus_Ask_LLM {
 
+	const OUTPUT_LIMIT_ERROR = 'onx_ask_output_limit';
+
 	/** @var OncologyNexus_Ask_Settings */
 	private $settings;
 
@@ -306,7 +308,9 @@ class OncologyNexus_Ask_LLM {
 			);
 		}
 
-		$messages = $this->sanitize_messages( $messages );
+		$messages = isset( $args['max_message_chars'] )
+			? $this->normalize_messages( $messages, (int) $args['max_message_chars'] )
+			: $this->sanitize_messages( $messages );
 
 		switch ( $provider ) {
 			case 'anthropic':
@@ -323,6 +327,10 @@ class OncologyNexus_Ask_LLM {
 
 		if ( is_wp_error( $result ) ) {
 			return $result;
+		}
+
+		if ( in_array( strtolower( $result['finish_reason'] ?? '' ), array( 'max_tokens', 'length' ), true ) ) {
+			return new WP_Error( self::OUTPUT_LIMIT_ERROR, __( 'The model reached its response length limit.', 'onx-ask' ) );
 		}
 
 		$result['provider'] = $provider;
@@ -541,6 +549,11 @@ class OncologyNexus_Ask_LLM {
 			return $data;
 		}
 
+		$finish_reason = (string) ( $data['candidates'][0]['finishReason'] ?? '' );
+		if ( 'MAX_TOKENS' === $finish_reason ) {
+			return new WP_Error( self::OUTPUT_LIMIT_ERROR, __( 'The model reached its response length limit.', 'onx-ask' ) );
+		}
+
 		if ( empty( $data['candidates'][0]['content']['parts'] ) ) {
 			$reason = '';
 			if ( isset( $data['promptFeedback']['blockReason'] ) ) {
@@ -575,7 +588,7 @@ class OncologyNexus_Ask_LLM {
 		return array(
 			'text'          => $text,
 			'usage'         => isset( $data['usageMetadata'] ) && is_array( $data['usageMetadata'] ) ? $data['usageMetadata'] : array(),
-			'finish_reason' => isset( $data['candidates'][0]['finishReason'] ) ? (string) $data['candidates'][0]['finishReason'] : '',
+			'finish_reason' => $finish_reason,
 		);
 	}
 
@@ -586,6 +599,10 @@ class OncologyNexus_Ask_LLM {
 	 * @return array<int,array{role:string,content:string}>
 	 */
 	public function sanitize_messages( array $messages ) {
+		return $this->normalize_messages( $messages, 3000 );
+	}
+
+	private function normalize_messages( array $messages, $max_chars ) {
 		$out = array();
 		foreach ( array_slice( $messages, -10 ) as $message ) {
 			if ( ! is_array( $message ) || ! isset( $message['role'], $message['content'] ) ) {
@@ -598,7 +615,7 @@ class OncologyNexus_Ask_LLM {
 			}
 			$out[] = array(
 				'role'    => $role,
-				'content' => mb_substr( $text, 0, 3000 ),
+				'content' => mb_substr( $text, 0, $max_chars, 'UTF-8' ),
 			);
 		}
 		return $out;

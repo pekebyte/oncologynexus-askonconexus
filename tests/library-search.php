@@ -19,10 +19,10 @@ function get_option( $key, $default = false ) { return $GLOBALS['onx_test_option
 function update_option( $key, $value, ...$args ) { $GLOBALS['onx_test_options'][ $key ] = $value; }
 function delete_option( $key ) { unset( $GLOBALS['onx_test_options'][ $key ] ); }
 function get_bloginfo( $key ) { return 'Test library'; }
-function get_the_title( $post ) { return $post instanceof WP_Post ? $post->post_title : 'EGFR lung cancer'; }
+function get_the_title( $post ) { return get_post( $post )->post_title ?? 'EGFR lung cancer'; }
 function get_post_type_object( $type ) { return null; }
-function get_post( $post ) { return $post instanceof WP_Post ? $post : null; }
-function get_permalink( $post ) { return 'https://example.test/ras-glossary/'; }
+function get_post( $post ) { return $post instanceof WP_Post ? $post : ( $GLOBALS['onx_test_posts'][ $post ] ?? null ); }
+function get_permalink( $post ) { return 3 === $post->ID ? 'https://example.test/ras-glossary/' : 'https://example.test/current-post/'; }
 function get_post_time( ...$args ) { return '2026-11-30'; }
 function get_post_meta( ...$args ) { return array(); }
 function get_object_taxonomies( ...$args ) { return array(); }
@@ -31,6 +31,7 @@ function is_post_publicly_viewable( $post ) { return 'publish' === $post->post_s
 function wp_strip_all_tags( $value ) { return strip_tags( $value ); }
 function wp_json_encode( $value ) { return json_encode( $value ); }
 function wp_parse_url( $url, $component ) { return parse_url( $url, $component ); }
+function untrailingslashit( $url ) { return rtrim( $url, '/' ); }
 function absint( $value ) { return abs( (int) $value ); }
 function __( $text, $domain ) { return $text; }
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
@@ -85,17 +86,18 @@ class OncologyNexus_Ask_Settings {
 	public $enable_answer_cache = false;
 	public $web_search_enabled = true;
 	public $grok_key = 'test-key';
+	public $chat_provider = 'test';
 	public function get( $key, $default = null ) {
 		if ( 'web_search_enabled' === $key ) { return $this->web_search_enabled; }
 		if ( 'enable_answer_cache' === $key ) { return $this->enable_answer_cache; }
 		return 'enable_logging' === $key ? false : $default;
 	}
-	public function chat_config() { return array( 'provider' => 'test' ); }
+	public function chat_config() { return array( 'provider' => $this->chat_provider, 'model' => 'test-model', 'temperature' => 0.2, 'max_tokens' => 900 ); }
 	public function api_key( $provider ) { return $this->grok_key; }
 	public function is_enabled() { return true; }
 	public function is_configured() { return $this->configured; }
 	public function suggested_questions() { return array(); }
-	public function post_types() { return array( 'post', 'glossary_term' ); }
+	public function post_types() { return array( 'post', 'podcast', 'glossary_term' ); }
 	public function excluded_ids() { return array( 99 ); }
 }
 class OncologyNexus_Ask_Security {
@@ -135,13 +137,14 @@ class OncologyNexus_Ask_Vector_Store {
 class OncologyNexus_Ask_HTTP {
 	public static $request;
 	public static $response;
+	public static $responses = array();
 	public static $get_request;
 	public static $get_response = array();
 	public static $calls = 0;
 	public static function post_json( $url, array $body, ...$args ) {
 		++self::$calls;
 		self::$request = $body;
-		return self::$response;
+		return empty( self::$responses ) ? self::$response : array_shift( self::$responses );
 	}
 	public static function get_json( $url, ...$args ) {
 		self::$get_request = $url;
@@ -243,13 +246,60 @@ foreach ( array( 'Unsupported uncited claim.', 'An invented source. [999]', 'Bas
 
 $settings->web_search_enabled = true;
 
+$post = new WP_Post();
+$post->ID = 1;
+$post->post_type = 'post';
+$post->post_title = 'EGFR lung cancer';
+$post->post_content = '<p>The panel discussed the published article evidence.</p>';
+$GLOBALS['onx_test_posts'][1] = $post;
 $llm->rewrite_result = 'EGFR lung cancer summary';
 check( $retriever->needs_context( 'And PRRT?' ), 'A follow-up can retain context even when it contains a clinical acronym.' );
 check( $retriever->rewrite_query( 'Summarize this article', array(), 'EGFR lung cancer' ) === 'EGFR lung cancer summary', 'Page references can become standalone library searches.' );
 $llm->answer = 'The article discusses EGFR lung cancer research. [1]';
 $response = $service->ask( array( 'question' => 'Summarize this article', 'current_post_id' => 1, 'conversation' => $old_history ) );
-check( strpos( $llm->rewrite_input, 'EGFR lung cancer' ) !== false && strpos( $llm->answer_input, 'Current page title' ) !== false, 'Explicit references retain the current article context.' );
+check( 1 === $response['sources'][0]['post_id'] && strpos( $llm->answer_input, 'The panel discussed the published article evidence.' ) !== false, 'Explicit summaries use the text of the current article.' );
 check( strpos( $llm->rewrite_input, 'Sequencing Strategies' ) === false && strpos( $llm->answer_input, 'Sequencing Strategies' ) === false, 'Previous generated answers are never used as search subjects or answer evidence.' );
+
+$post->post_type = 'podcast';
+$post->post_content = '<p>' . str_repeat( 'The panel discussed the published article evidence and how the analysis was performed. ', 55 ) . '</p><p>The closing section covered study limitations.</p>';
+$store->chunk_count = 0;
+$settings->chat_provider = 'gemini';
+$provider = new OncologyNexus_Ask_LLM( $settings );
+$page_service = new OncologyNexus_Ask_Service( $settings, $retriever, $provider, $store, new OncologyNexus_Ask_Security() );
+OncologyNexus_Ask_HTTP::$response = array( 'candidates' => array( array( 'content' => array( 'parts' => array( array( 'text' => 'The panel covered the analysis and its limitations. [1]' ) ) ) ) ) );
+$reads = $store->reads;
+$rewrite_calls = $llm->rewrite_calls;
+$http_calls = OncologyNexus_Ask_HTTP::$calls;
+$response = $page_service->ask( array( 'question' => 'What were the main discussion points?', 'current_post_id' => 1 ) );
+$model_text = OncologyNexus_Ask_HTTP::$request['contents'][0]['parts'][0]['text'];
+check( 'gemini' === $response['provider'] && ! $response['index_ready'] && 1 === $response['sources'][0]['post_id'] && $response['sources'][0]['cited'], 'The discussion starter cites the open post even when the index is empty.' );
+check( strlen( $model_text ) > 3000 && false !== strpos( $model_text, 'The closing section covered study limitations.' ) && false !== strpos( $model_text, 'Question: What were the main discussion points?' ), 'The real Gemini request retains the late passage and the question beyond the history truncation limit.' );
+check( $reads === $store->reads && $rewrite_calls === $llm->rewrite_calls && $http_calls + 1 === OncologyNexus_Ask_HTTP::$calls, 'A page starter does not invoke global retrieval, rewriting or an external provider.' );
+$post->post_password = 'protected';
+$response = $page_service->ask( array( 'question' => 'What were the main discussion points?', 'current_post_id' => 1 ) );
+check( empty( $response['sources'] ) && $http_calls + 1 === OncologyNexus_Ask_HTTP::$calls && false !== strpos( $response['answer'], 'published text on this page' ), 'A protected post is excluded and the fallback describes the page rather than the library.' );
+$post->post_password = '';
+$page_question = array( 'question' => 'What were the main discussion points?', 'current_post_id' => 1 );
+$truncated_response = array( 'candidates' => array( array(
+	'finishReason' => 'MAX_TOKENS',
+	'content' => array( 'parts' => array( array( 'text' => 'The panel discussed the analysis [1] and concluded in 2' ) ) ),
+) ) );
+$complete_response = array( 'candidates' => array( array(
+	'finishReason' => 'STOP',
+	'content' => array( 'parts' => array( array( 'text' => "- The panel discussed the analysis. [1]\n- The panel identified study limitations. [1]" ) ) ),
+) ) );
+$http_calls = OncologyNexus_Ask_HTTP::$calls;
+OncologyNexus_Ask_HTTP::$responses = array( $truncated_response, $complete_response );
+$response = $page_service->ask( $page_question );
+check( $http_calls + 2 === OncologyNexus_Ask_HTTP::$calls && false !== strpos( $response['answer'], 'identified study limitations' ) && 1 === $response['sources'][0]['post_id'], 'A cited but truncated answer is replaced with the completed response from one retry.' );
+check( false !== strpos( OncologyNexus_Ask_HTTP::$request['systemInstruction']['parts'][0]['text'], 'at most 100 words' ) && 900 === OncologyNexus_Ask_HTTP::$request['generationConfig']['maxOutputTokens'], 'The retry requests a shorter answer within the configured token limit.' );
+$http_calls = OncologyNexus_Ask_HTTP::$calls;
+OncologyNexus_Ask_HTTP::$responses = array( array( 'candidates' => array( array( 'finishReason' => 'MAX_TOKENS' ) ) ), $truncated_response );
+$response = $page_service->ask( $page_question );
+check( $http_calls + 2 === OncologyNexus_Ask_HTTP::$calls && $response['retryable'] && empty( $response['sources'] ) && false !== strpos( $response['answer'], 'response limit' ), 'An empty token-limit response is retried once and a second truncated response returns a clear fallback.' );
+$settings->chat_provider = 'test';
+$store->chunk_count = 2;
+
 $reads = $store->reads;
 $response = $service->ask( array( 'question' => 'What are the key takeaways?' ) );
 check( $reads === $store->reads && strpos( $response['answer'], 'Which article' ) === 0, 'Vague requests without a topic ask for clarification instead of searching random articles.' );
